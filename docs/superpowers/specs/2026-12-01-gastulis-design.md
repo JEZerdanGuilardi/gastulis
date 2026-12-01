@@ -165,3 +165,26 @@ carpetas, cómo cachear cotizaciones, formato exacto del CSV.
   ganancia → "¡Ganaste $X!" con lluvia de plata; venta con pérdida o mes en rojo → animación
   roja). Números que cuentan hasta el valor. Niveles de patrimonio en USD (Arrancando →
   Magnate). Respeta "reducir movimiento" del sistema.
+
+## Fase 2 (decidida 2026-12-01): compu completa + celular simple, sin nube
+
+El dueño descartó Supabase: el detalle vive en la compu; el celular es para anotar rápido y
+consultar. Se pasan datos con **código QR** (la compu tiene cámara).
+
+- **Modo de dispositivo** (por navegador, cambiable): "Compu" = app completa; "Celular" = pantalla
+  simple. Se elige solo la primera vez según el ancho de pantalla.
+- **Celular → compu:** lo que se anota en el celular queda como *pendiente*. "Pasar a la compu"
+  muestra un QR (varios seguidos si no entra en uno, ~20 movimientos c/u). La compu lo escanea con
+  "Recibir del celular" y crea los movimientos. Cada uno tiene id propio: escanear dos veces no
+  duplica. En el celular, "Listo, ya lo pasé" vacía los pendientes. Alternativa sin cámara: el
+  mismo contenido como código de texto para compartir por WhatsApp y pegar en la compu.
+- **Compu → celular:** la compu muestra un QR con un *resumen* (patrimonio, disponible, reservas,
+  dólares y precio promedio, rulitos abiertos) y el *catálogo* (cuentas, categorías, operaciones
+  abiertas) para que el celular cargue con los mismos nombres. Si el celular no tiene catálogo o
+  un nombre no existe en la compu, al recibir se usa la primera cuenta de esa moneda / "Otros gastos".
+- **Publicación:** para abrirla en el celular (y que la cámara funcione) la app se publica en un
+  hosting estático gratuito. Solo se sube el programa; los datos quedan en cada dispositivo.
+
+Decisiones mías: formato del QR = JSON compacto → deflate → base64, con prefijo `G1` y partes
+`n/total` + id de lote; librerías `qrcode` (generar) y `jsqr` (leer, funciona en Chrome de
+Windows donde no hay BarcodeDetector).

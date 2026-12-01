@@ -1,4 +1,4 @@
-import { BarChart3, DollarSign, Home as HomeIcon, List, MoreHorizontal, PiggyBank, Plus, Repeat2, Settings as SettingsIcon } from 'lucide-react'
+import { BarChart3, DollarSign, Home as HomeIcon, List, MoreHorizontal, PiggyBank, Plus, Repeat2, Settings as SettingsIcon, Smartphone } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { AddSheet, type SheetInit } from './components/AddSheet'
 import { CelebrationLayer } from './components/fx'
@@ -8,6 +8,9 @@ import type { Account } from './lib/types'
 import { Dollars } from './pages/Dollars'
 import { Home, type Page } from './pages/Home'
 import { Movements } from './pages/Movements'
+import { PhoneApp } from './pages/PhoneApp'
+import { Sync } from './pages/Sync'
+import { useDevice } from './lib/phone'
 import { Operations } from './pages/Operations'
 import { Reports } from './pages/Reports'
 import { Reserves } from './pages/Reserves'
@@ -20,10 +23,11 @@ const NAV: { id: Page; label: string; icon: typeof HomeIcon }[] = [
   { id: 'ops', label: 'Operaciones', icon: Repeat2 },
   { id: 'reserves', label: 'Reservas', icon: PiggyBank },
   { id: 'reports', label: 'Informes', icon: BarChart3 },
+  { id: 'sync', label: 'Celular', icon: Smartphone },
   { id: 'settings', label: 'Ajustes', icon: SettingsIcon },
 ]
 
-const MORE: Page[] = ['movs', 'reserves', 'reports', 'settings']
+const MORE: Page[] = ['movs', 'reserves', 'reports', 'sync', 'settings']
 
 const readPage = (): Page => {
   const h = location.hash.slice(1) as Page
@@ -31,6 +35,18 @@ const readPage = (): Page => {
 }
 
 export default function App() {
+  const [device, setDevice] = useDevice()
+  if (device === 'phone')
+    return (
+      <>
+        <PhoneApp onFullMode={() => setDevice('pc')} />
+        <CelebrationLayer />
+      </>
+    )
+  return <FullApp onPhoneMode={() => setDevice('phone')} />
+}
+
+function FullApp({ onPhoneMode }: { onPhoneMode: () => void }) {
   const { rates, updated } = useRates()
   const [page, setPage] = useState<Page>(readPage)
   const [sheet, setSheet] = useState<SheetInit | null>(null)
@@ -89,6 +105,7 @@ export default function App() {
           {page === 'ops' && <Operations openSheet={openSheet} />}
           {page === 'reserves' && <Reserves rates={rates} openSheet={openSheet} onNewReserve={() => setAccount({ isReserve: true, color: '#f59e0b', kind: 'other' })} />}
           {page === 'reports' && <Reports rates={rates} />}
+          {page === 'sync' && <Sync rates={rates} onPhoneMode={onPhoneMode} />}
           {page === 'settings' && <Settings rates={rates} editAccount={setAccount} />}
         </div>
       </main>

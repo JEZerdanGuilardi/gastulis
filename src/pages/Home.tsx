@@ -12,7 +12,7 @@ import { rateAtFactory, useHistory, type Rates } from '../lib/rates'
 import { useData } from '../lib/store'
 import { FX_LABEL, type FxKind } from '../lib/types'
 
-export type Page = 'home' | 'movs' | 'usd' | 'ops' | 'reserves' | 'reports' | 'settings'
+export type Page = 'home' | 'movs' | 'usd' | 'ops' | 'reserves' | 'reports' | 'sync' | 'settings'
 
 export function Home({ rates, ratesUpdated, openSheet, go }: { rates: Rates | null; ratesUpdated: string | null; openSheet: (i: SheetInit) => void; go: (p: Page) => void }) {
   const { data, actions } = useData()
