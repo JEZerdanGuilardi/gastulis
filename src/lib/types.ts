@@ -72,6 +72,8 @@ export type Valuation = 'mep' | 'blue' | 'oficial'
 
 export interface Settings {
   valuation: Valuation
+  /** Cotización manual de respaldo si no hay internet */
+  manualRate?: number
 }
 
 export interface Data {
