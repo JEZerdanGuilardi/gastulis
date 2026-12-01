@@ -4,7 +4,9 @@ import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { defineConfig } from 'vite'
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  // En GitHub Pages la app vive en /gastulis/
+  base: command === 'build' ? '/gastulis/' : '/',
   plugins: [
     react(),
     tailwindcss(),
@@ -19,7 +21,8 @@ export default defineConfig({
         theme_color: '#0b0f14',
         background_color: '#0b0f14',
         display: 'standalone',
-        start_url: '/',
+        start_url: '.',
+        scope: '.',
         icons: [
           { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' },
         ],
@@ -27,4 +30,4 @@ export default defineConfig({
     }),
   ],
   test: { environment: 'node' },
-})
+}))

@@ -279,7 +279,7 @@ export function PhoneApp({ onFullMode }: { onFullMode: () => void }) {
     <div className="mx-auto min-h-full max-w-md px-3 pt-3 pb-28">
       <div className="mb-3 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <img src="/icon.svg" className="h-7 w-7" alt="" />
+          <img src={`${import.meta.env.BASE_URL}icon.svg`} className="h-7 w-7" alt="" />
           <span className="font-extrabold">Gastulis</span>
           <span className="rounded-full bg-panel2 px-2 py-0.5 text-[10px] text-mute">celular</span>
         </div>

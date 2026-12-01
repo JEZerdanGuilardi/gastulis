@@ -73,7 +73,7 @@ function FullApp({ onPhoneMode }: { onPhoneMode: () => void }) {
       {/* Lateral escritorio */}
       <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-line bg-panel/50 p-4 md:flex">
         <div className="mb-6 flex items-center gap-2 px-2">
-          <img src="/icon.svg" className="h-9 w-9" alt="" />
+          <img src={`${import.meta.env.BASE_URL}icon.svg`} className="h-9 w-9" alt="" />
           <span className="text-xl font-extrabold tracking-tight">Gastulis</span>
         </div>
         <button onClick={() => openSheet({})} className="mb-5 flex items-center justify-center gap-2 rounded-xl bg-accent py-3 font-semibold text-bg shadow-lg shadow-accent/20 transition hover:brightness-110">
@@ -95,7 +95,7 @@ function FullApp({ onPhoneMode }: { onPhoneMode: () => void }) {
 
       <main className="mx-auto w-full max-w-5xl px-3 pt-3 pb-28 md:px-8 md:pt-8 md:pb-10">
         <div className="mb-3 flex items-center gap-2 md:hidden">
-          <img src="/icon.svg" className="h-7 w-7" alt="" />
+          <img src={`${import.meta.env.BASE_URL}icon.svg`} className="h-7 w-7" alt="" />
           <span className="text-base font-extrabold">Gastulis</span>
         </div>
         <div key={page} className="anim-fade-up">
