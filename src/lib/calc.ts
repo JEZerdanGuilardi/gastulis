@@ -1,0 +1,201 @@
+import type { Account, Data, Recurring, Tx } from './types'
+
+const EPS = 1e-9
+
+export function sortTxs(txs: Tx[]): Tx[] {
+  return [...txs].sort((a, b) => (a.date === b.date ? a.createdAt - b.createdAt : a.date < b.date ? -1 : 1))
+}
+
+function accountMap(d: Data): Record<string, Account> {
+  return Object.fromEntries(d.accounts.map((a) => [a.id, a]))
+}
+
+/** Efecto de un movimiento sobre los saldos de las cuentas. */
+function applyTx(b: Record<string, number>, t: Tx) {
+  const add = (id: string | undefined, v: number) => {
+    if (id && id in b) b[id] += v
+  }
+  switch (t.type) {
+    case 'income':
+      add(t.accountId, t.amount)
+      break
+    case 'expense':
+      add(t.accountId, -t.amount)
+      break
+    case 'transfer':
+      add(t.accountId, -t.amount)
+      add(t.toAccountId, t.toAmount ?? t.amount)
+      break
+    case 'fx_buy':
+      add(t.accountId, -(t.amount + (t.fee ?? 0)))
+      add(t.toAccountId, t.toAmount ?? 0)
+      break
+    case 'fx_sell':
+      add(t.accountId, -t.amount)
+      add(t.toAccountId, t.toAmount ?? 0)
+      break
+  }
+}
+
+export function balances(d: Data, upTo?: string): Record<string, number> {
+  const b: Record<string, number> = Object.fromEntries(d.accounts.map((a) => [a.id, a.initialBalance]))
+  for (const t of d.txs) if (!upTo || t.date <= upTo) applyTx(b, t)
+  return b
+}
+
+export interface UsdPosition {
+  holding: number
+  avgCost: number
+  /** Ganancia realizada (ARS) por ventas */
+  realized: number
+  /** Costo total en ARS de los USD que todavía tenés */
+  invested: number
+  sales: Record<string, { profit: number; avgCostAtSale: number }>
+}
+
+/** Tenencia de USD y ganancias con precio promedio ponderado (PPP). */
+export function usdPosition(d: Data): UsdPosition {
+  const accs = accountMap(d)
+  const isUsd = (id?: string) => !!id && accs[id]?.currency === 'USD'
+  let holding = 0
+  let cost = 0
+  let realized = 0
+  const sales: UsdPosition['sales'] = {}
+  for (const a of d.accounts) {
+    if (a.currency === 'USD') {
+      holding += a.initialBalance
+      cost += a.initialBalance * (a.initialRate ?? 0)
+    }
+  }
+  const avg = () => (holding > EPS ? cost / holding : 0)
+  const out = (usd: number) => {
+    const a = avg()
+    cost -= usd * a
+    holding -= usd
+    if (holding <= EPS) {
+      cost = 0
+      if (Math.abs(holding) < EPS) holding = 0
+    }
+    return a
+  }
+
+  for (const t of sortTxs(d.txs)) {
+    if (t.type === 'fx_buy' && isUsd(t.toAccountId)) {
+      cost += t.amount + (t.fee ?? 0)
+      holding += t.toAmount ?? 0
+    } else if (t.type === 'fx_sell' && isUsd(t.accountId)) {
+      const a = out(t.amount)
+      const profit = (t.toAmount ?? 0) - t.amount * a
+      realized += profit
+      sales[t.id] = { profit, avgCostAtSale: a }
+    } else if (t.type === 'income' && isUsd(t.accountId)) {
+      cost += t.amount * (t.rate ?? avg())
+      holding += t.amount
+    } else if (t.type === 'expense' && isUsd(t.accountId)) {
+      out(t.amount)
+    } else if (t.type === 'transfer') {
+      // entre monedas distintas no se permite; USD→USD no cambia nada
+      const fromUsd = isUsd(t.accountId)
+      const toUsd = isUsd(t.toAccountId)
+      if (fromUsd && !toUsd) out(t.amount)
+    }
+  }
+  return { holding, avgCost: avg(), realized, invested: cost, sales }
+}
+
+/** Monto del movimiento expresado en ARS (USD convertido con su precio o con `usdRate`). */
+export function toArs(d: Data, t: Tx, usdRate = 0): number {
+  const a = d.accounts.find((x) => x.id === t.accountId)
+  if (a?.currency === 'USD') return t.amount * (t.rate ?? usdRate)
+  return t.amount
+}
+
+export function monthTotals(d: Data, month: string, usdRate = 0): { income: number; expense: number } {
+  let income = 0
+  let expense = 0
+  for (const t of d.txs) {
+    if (!t.date.startsWith(month)) continue
+    if (t.type === 'income') income += toArs(d, t, usdRate)
+    else if (t.type === 'expense') expense += toArs(d, t, usdRate)
+  }
+  return { income, expense }
+}
+
+export function byCategory(
+  d: Data,
+  from: string,
+  to: string,
+  type: 'income' | 'expense' = 'expense',
+  usdRate = 0,
+): { categoryId: string; total: number }[] {
+  const m: Record<string, number> = {}
+  for (const t of d.txs) {
+    if (t.type !== type || t.date < from || t.date > to) continue
+    const k = t.categoryId ?? '_none'
+    m[k] = (m[k] ?? 0) + toArs(d, t, usdRate)
+  }
+  return Object.entries(m)
+    .map(([categoryId, total]) => ({ categoryId, total }))
+    .sort((a, b) => b.total - a.total)
+}
+
+export function budgetStatus(d: Data, month: string, usdRate = 0) {
+  const spent: Record<string, number> = {}
+  for (const t of d.txs) {
+    if (t.type === 'expense' && t.date.startsWith(month) && t.categoryId) {
+      spent[t.categoryId] = (spent[t.categoryId] ?? 0) + toArs(d, t, usdRate)
+    }
+  }
+  return d.budgets
+    .filter((b) => b.monthly > 0)
+    .map((b) => {
+      const s = spent[b.categoryId] ?? 0
+      return { categoryId: b.categoryId, budget: b.monthly, spent: s, pct: Math.round((s / b.monthly) * 1000) / 10 }
+    })
+}
+
+function lastDayOfMonth(ym: string): number {
+  const [y, m] = ym.split('-').map(Number)
+  return new Date(y, m, 0).getDate()
+}
+
+export function dueRecurring(d: Data, today: string): Recurring[] {
+  const ym = today.slice(0, 7)
+  const day = Number(today.slice(8, 10))
+  return d.recurring.filter((r) => {
+    if (!r.active) return false
+    if (r.lastDone && r.lastDone >= ym) return false
+    return day >= Math.min(r.dayOfMonth, lastDayOfMonth(ym))
+  })
+}
+
+export function addMonths(ym: string, n: number): string {
+  const [y, m] = ym.split('-').map(Number)
+  const dt = new Date(y, m - 1 + n, 1)
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`
+}
+
+/**
+ * Patrimonio al cierre de cada uno de los últimos `months` meses (incluido el actual).
+ * `rateAt(fechaISO)` da los ARS por USD para valuar ese día.
+ */
+export function netWorthSeries(
+  d: Data,
+  rateAt: (date: string) => number,
+  months: number,
+  today: string,
+): { month: string; ars: number; usd: number }[] {
+  const accs = d.accounts
+  const cur = today.slice(0, 7)
+  const res: { month: string; ars: number; usd: number }[] = []
+  for (let i = months - 1; i >= 0; i--) {
+    const month = addMonths(cur, -i)
+    const end = i === 0 ? today : `${month}-${String(lastDayOfMonth(month)).padStart(2, '0')}`
+    const b = balances(d, end)
+    const rate = rateAt(end) || 1
+    let ars = 0
+    for (const a of accs) ars += a.currency === 'USD' ? b[a.id] * rate : b[a.id]
+    res.push({ month, ars, usd: ars / rate })
+  }
+  return res
+}
