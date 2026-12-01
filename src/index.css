@@ -20,6 +20,13 @@ body,
   height: 100%;
 }
 
+/* Celular vertical: todo un poco más chico */
+@media (max-width: 480px) {
+  html {
+    font-size: 14px;
+  }
+}
+
 body {
   background: var(--color-bg);
   color: var(--color-ink);

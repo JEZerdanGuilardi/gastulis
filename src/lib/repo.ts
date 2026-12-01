@@ -23,13 +23,18 @@ export function isData(x: unknown): x is Data {
   )
 }
 
+/** Completa campos agregados en versiones nuevas (datos viejos siguen funcionando). */
+export function normalize(d: Data): Data {
+  return { ...d, operations: d.operations ?? [] }
+}
+
 export const localRepo: Repo = {
   load() {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return seedData()
     try {
       const d = JSON.parse(raw)
-      if (isData(d)) return d
+      if (isData(d)) return normalize(d)
       throw new Error('formato desconocido')
     } catch {
       localStorage.setItem(STORAGE_KEY + ':corrupto', raw)

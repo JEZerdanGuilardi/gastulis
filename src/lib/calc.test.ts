@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { balances, budgetStatus, byCategory, dueRecurring, monthTotals, netWorthSeries, usdPosition } from './calc'
+import { balances, budgetStatus, byCategory, dueRecurring, monthTotals, netWorthSeries, operationStats, usdPosition } from './calc'
 import type { Account, Data, Tx } from './types'
 
 const acc = (id: string, currency: 'ARS' | 'USD', extra: Partial<Account> = {}): Account => ({
@@ -20,6 +20,7 @@ const base = (txs: Tx[], accounts?: Account[]): Data => ({
   txs,
   recurring: [],
   budgets: [],
+  operations: [],
   settings: { valuation: 'mep' },
 })
 
@@ -159,5 +160,48 @@ describe('netWorthSeries', () => {
       { month: '2026-01', ars: 200000, usd: 200 },
       { month: '2026-02', ars: 200000, usd: 200 },
     ])
+  })
+})
+
+describe('operationStats (rulito)', () => {
+  const inOp = (t: Tx, op = 'op1') => ({ ...t, operationId: op })
+
+  it('compra una tanda y la vende: calcula la diferencia', () => {
+    const d = base([inOp(buy('2026-05-01', 1000, 1000)), inOp(sell('2026-05-03', 1000, 1050))])
+    const s = operationStats(d, 'op1')
+    expect(s.buyUsd).toBe(1000)
+    expect(s.sellUsd).toBe(1000)
+    expect(s.avgBuy).toBe(1000)
+    expect(s.avgSell).toBe(1050)
+    expect(s.profit).toBe(50000)
+    expect(s.openUsd).toBe(0)
+    expect(s.profitPct).toBe(5)
+  })
+
+  it('varias tandas, venta parcial y comisiones', () => {
+    const d = base([
+      inOp(buy('2026-05-01', 500, 1000, 1000)),
+      inOp(buy('2026-05-02', 500, 1100)),
+      inOp(sell('2026-05-03', 600, 1200, 2000)),
+    ])
+    const s = operationStats(d, 'op1')
+    // costo 500k+1k+550k = 1.051.000 por 1000 → 1051 c/u; vende 600 → cobra 720k-2k = 718k; costo 630.600
+    expect(s.avgBuy).toBeCloseTo(1051)
+    expect(s.profit).toBeCloseTo(718000 - 630600)
+    expect(s.openUsd).toBe(400)
+    expect(s.openCost).toBeCloseTo(420400)
+  })
+
+  it('ignora movimientos de otras operaciones y los sueltos', () => {
+    const d = base([inOp(buy('2026-05-01', 100, 1000)), buy('2026-05-01', 100, 500), inOp(sell('2026-05-02', 100, 2000), 'op2')])
+    const s = operationStats(d, 'op1')
+    expect(s.sellUsd).toBe(0)
+    expect(s.profit).toBe(0)
+    expect(s.openUsd).toBe(100)
+  })
+
+  it('pérdida', () => {
+    const d = base([inOp(buy('2026-05-01', 100, 1200)), inOp(sell('2026-05-02', 100, 1100))])
+    expect(operationStats(d, 'op1').profit).toBe(-10000)
   })
 })

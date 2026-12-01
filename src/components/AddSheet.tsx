@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, DollarSign, Trash2 } from 'lucide-react'
-import { balances, monthTotals, usdPosition } from '../lib/calc'
+import { balances, monthTotals, operationStats, usdPosition } from '../lib/calc'
 import { fmtMoney, fmtNumber, parseAmount, todayISO } from '../lib/format'
 import { valuationRate, type Rates } from '../lib/rates'
 import { useData } from '../lib/store'
@@ -58,6 +58,7 @@ export function AddSheet({ init, onClose, rates }: { init: SheetInit | null; onC
   const [place, setPlace] = useState('')
   const [fee, setFee] = useState('')
   const [tried, setTried] = useState(false)
+  const [operationId, setOperationId] = useState('')
 
   const defaultRateFor = (t: TxType, k: FxKind) => {
     const q = rates?.[k]
@@ -77,6 +78,7 @@ export function AddSheet({ init, onClose, rates }: { init: SheetInit | null; onC
     setDate(p.date ?? todayISO())
     setNote(p.note ?? '')
     setPlace(p.place ?? '')
+    setOperationId(p.operationId ?? '')
     setFee(str(p.fee))
     const k = p.fxKind ?? (last.fxKind as FxKind) ?? 'blue'
     setFxKind(k)
@@ -130,6 +132,7 @@ export function AddSheet({ init, onClose, rates }: { init: SheetInit | null; onC
   // Saldos sin contar el movimiento que se está editando
   const balNoEdit = useMemo(() => balances(editing ? { ...data, txs: data.txs.filter((t) => t.id !== editing.id) } : data), [data, editing])
 
+  const openOps = data.operations.filter((o) => !o.closed || o.id === operationId)
   const places = useMemo(() => [...new Set(data.txs.map((t) => t.place).filter(Boolean))] as string[], [data.txs])
 
   const nAmount = parseAmount(amount)
@@ -169,9 +172,9 @@ export function AddSheet({ init, onClose, rates }: { init: SheetInit | null; onC
     let t: Omit<Tx, 'id' | 'createdAt'>
     const common = { date, note: note.trim() || undefined }
     if (type === 'fx_buy') {
-      t = { ...common, type, accountId, toAccountId, amount: fxTotal, toAmount: nUsd!, rate: nRate!, fxKind, place: place.trim() || undefined, fee: nFee || undefined }
+      t = { ...common, type, accountId, toAccountId, amount: fxTotal, toAmount: nUsd!, rate: nRate!, fxKind, place: place.trim() || undefined, fee: nFee || undefined, operationId: operationId || undefined }
     } else if (type === 'fx_sell') {
-      t = { ...common, type, accountId, toAccountId, amount: nUsd!, toAmount: fxTotal - nFee, rate: nRate!, fxKind, place: place.trim() || undefined, fee: nFee || undefined }
+      t = { ...common, type, accountId, toAccountId, amount: nUsd!, toAmount: fxTotal - nFee, rate: nRate!, fxKind, place: place.trim() || undefined, fee: nFee || undefined, operationId: operationId || undefined }
     } else if (type === 'transfer') {
       t = { ...common, type, accountId, toAccountId, amount: nAmount! }
     } else {
@@ -204,7 +207,12 @@ export function AddSheet({ init, onClose, rates }: { init: SheetInit | null; onC
 
   const celebrateTx = (s: Tx) => {
     const after = { ...data, txs: [...data.txs.filter((x) => x.id !== s.id), s] }
-    if (s.type === 'fx_sell') {
+    const op = s.operationId ? data.operations.find((o) => o.id === s.operationId) : undefined
+    if (op && s.type === 'fx_sell') {
+      const st = operationStats(after, op.id)
+      if (st.profit >= 0) celebrate({ kind: 'win', title: `${op.name}: +${fmtMoney(st.profit, 'ARS', { decimals: false })}`, subtitle: `Ganancia acumulada de la operación (${fmtNumber(st.profitPct, 1)}%)` })
+      else celebrate({ kind: 'loss', title: `${op.name}: ${fmtMoney(st.profit, 'ARS', { decimals: false })}`, subtitle: 'La operación va en pérdida' })
+    } else if (s.type === 'fx_sell') {
       const p = usdPosition(after).sales[s.id]?.profit ?? 0
       if (p >= 0) celebrate({ kind: 'win', title: `¡Ganaste ${fmtMoney(p, 'ARS', { decimals: false })}!`, subtitle: `Vendiste ${fmtMoney(s.amount, 'USD')} a ${fmtNumber(s.rate ?? 0)}` })
       else celebrate({ kind: 'loss', title: `Perdiste ${fmtMoney(-p, 'ARS', { decimals: false })}`, subtitle: 'Vendiste por debajo de tu precio promedio' })
@@ -224,8 +232,15 @@ export function AddSheet({ init, onClose, rates }: { init: SheetInit | null; onC
     if (type !== 'fx_sell' || !nUsd || !nRate) return null
     const fake: Tx = { id: '__preview', createdAt: editing?.createdAt ?? Date.now(), date, type, accountId, toAccountId, amount: nUsd, toAmount: nUsd * nRate - nFee, rate: nRate }
     const others = data.txs.filter((x) => x.id !== editing?.id)
-    return usdPosition({ ...data, txs: [...others, fake] }).sales['__preview'] ?? null
-  }, [type, nUsd, nRate, nFee, date, accountId, toAccountId, data, editing])
+    if (operationId) {
+      // Dentro de una operación: diferencia contra el promedio de ESA operación
+      const before = operationStats({ ...data, txs: others }, operationId)
+      const after = operationStats({ ...data, txs: [...others, { ...fake, operationId }] }, operationId)
+      return { profit: after.profit - before.profit, avgCostAtSale: before.openUsd > 0 ? before.openCost / before.openUsd : 0, inOp: true }
+    }
+    const r = usdPosition({ ...data, txs: [...others, fake] }).sales['__preview']
+    return r ? { ...r, inOp: false } : null
+  }, [type, nUsd, nRate, nFee, date, accountId, toAccountId, data, editing, operationId])
 
   const remove = () => {
     if (editing && confirm('¿Borrar este movimiento? No se puede deshacer.')) {
@@ -250,7 +265,7 @@ export function AddSheet({ init, onClose, rates }: { init: SheetInit | null; onC
 
         {!isFx && (
           <Field label={`Monto ${acc ? `(${acc.currency === 'USD' ? 'US$' : '$'})` : ''}`}>
-            <Input autoFocus inputMode="decimal" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value)} className="text-2xl font-semibold" />
+            <Input autoFocus inputMode="decimal" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value)} className="text-xl font-semibold md:text-2xl" />
           </Field>
         )}
 
@@ -294,6 +309,18 @@ export function AddSheet({ init, onClose, rates }: { init: SheetInit | null; onC
                 ))}
               </datalist>
             </Field>
+            {openOps.length > 0 && (
+              <Field label="Operación (rulito)" hint="Opcional: agrupá esta tanda para calcular la diferencia">
+                <Select value={operationId} onChange={(e) => setOperationId(e.target.value)}>
+                  <option value="">Ninguna (ahorro / suelto)</option>
+                  {openOps.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
           </>
         )}
 
@@ -340,7 +367,7 @@ export function AddSheet({ init, onClose, rates }: { init: SheetInit | null; onC
             )}
             {sellPreview && (
               <div className={cx('mt-1 flex justify-between font-semibold', sellPreview.profit >= 0 ? 'text-pos' : 'text-neg')}>
-                <span>{sellPreview.profit >= 0 ? 'Ganancia' : 'Pérdida'} vs tu promedio ({fmtNumber(sellPreview.avgCostAtSale)})</span>
+                <span>{sellPreview.profit >= 0 ? 'Ganancia' : 'Pérdida'} {sellPreview.inOp ? 'en la operación' : 'vs tu promedio'} ({fmtNumber(sellPreview.avgCostAtSale)})</span>
                 <span>{fmtMoney(Math.abs(sellPreview.profit), 'ARS', { decimals: false })}</span>
               </div>
             )}
@@ -356,19 +383,19 @@ export function AddSheet({ init, onClose, rates }: { init: SheetInit | null; onC
         {(type === 'income' || type === 'expense') && (
           <div>
             <span className="mb-1 block text-xs font-medium text-mute">Categoría</span>
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+            <div className="grid grid-cols-4 gap-1.5 md:gap-2">
               {cats.map((c) => (
                 <button
                   type="button"
                   key={c.id}
                   onClick={() => setCategoryId(c.id)}
                   className={cx(
-                    'flex flex-col items-center gap-1 rounded-xl border p-2 text-xs transition',
+                    'flex min-w-0 flex-col items-center gap-1 rounded-xl border p-1.5 text-[11px] transition md:p-2 md:text-xs',
                     categoryId === c.id ? 'border-accent bg-accent/10 text-ink' : 'border-line text-mute hover:text-ink',
                   )}
                 >
                   <CatIcon name={c.icon} color={c.color} size={16} />
-                  <span className="line-clamp-1">{c.name}</span>
+                  <span className="w-full truncate text-center">{c.name}</span>
                 </button>
               ))}
             </div>

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { localRepo, type Repo } from './repo'
 import { uid } from './seed'
-import type { Account, Budget, Category, Data, Recurring, Settings, Tx } from './types'
+import type { Account, Budget, Category, Data, Operation, Recurring, Settings, Tx } from './types'
 
 export interface Actions {
   addTx(t: Omit<Tx, 'id' | 'createdAt'>): Tx
@@ -16,6 +16,9 @@ export interface Actions {
   deleteRecurring(id: string): void
   markRecurringDone(id: string, month: string): void
   setSettings(s: Partial<Settings>): void
+  upsertOperation(o: Omit<Operation, 'id' | 'createdAt'> & { id?: string; createdAt?: number }): Operation
+  /** Borra la operación; con `withTxs` también borra sus compras/ventas, si no las deja sueltas */
+  deleteOperation(id: string, withTxs: boolean): void
   importData(d: Data): void
   resetAll(): void
 }
@@ -109,6 +112,18 @@ export function DataProvider({ children, repo = localRepo }: { children: ReactNo
       },
       setSettings(s) {
         upd((d) => ({ ...d, settings: { ...d.settings, ...s } }))
+      },
+      upsertOperation(o) {
+        const op: Operation = { ...o, id: o.id ?? uid(), createdAt: o.createdAt ?? Date.now() }
+        upd((d) => (d.operations.some((x) => x.id === op.id) ? { ...d, operations: d.operations.map((x) => (x.id === op.id ? op : x)) } : { ...d, operations: [...d.operations, op] }))
+        return op
+      },
+      deleteOperation(id, withTxs) {
+        upd((d) => ({
+          ...d,
+          operations: d.operations.filter((o) => o.id !== id),
+          txs: withTxs ? d.txs.filter((t) => t.operationId !== id) : d.txs.map((t) => (t.operationId === id ? { ...t, operationId: undefined } : t)),
+        }))
       },
       importData(nd) {
         setData(nd)

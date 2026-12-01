@@ -12,7 +12,7 @@ import { rateAtFactory, useHistory, type Rates } from '../lib/rates'
 import { useData } from '../lib/store'
 import { FX_LABEL, type FxKind } from '../lib/types'
 
-export type Page = 'home' | 'movs' | 'usd' | 'reserves' | 'reports' | 'settings'
+export type Page = 'home' | 'movs' | 'usd' | 'ops' | 'reserves' | 'reports' | 'settings'
 
 export function Home({ rates, ratesUpdated, openSheet, go }: { rates: Rates | null; ratesUpdated: string | null; openSheet: (i: SheetInit) => void; go: (p: Page) => void }) {
   const { data, actions } = useData()
@@ -43,12 +43,12 @@ export function Home({ rates, ratesUpdated, openSheet, go }: { rates: Rates | nu
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 md:space-y-5">
       {/* HERO */}
       <Glow tone={mood === 'up' ? 'gold' : mood === 'down' ? 'red' : 'none'} className="anim-fade-up">
         <div
           className={cx(
-            'relative p-5 md:p-7',
+            'relative p-4 md:p-7',
             mood === 'up' && 'bg-[radial-gradient(120%_120%_at_0%_0%,#3d2f0a_0%,#14110a_45%,#0f141b_100%)]',
             mood === 'down' && 'bg-[radial-gradient(120%_120%_at_0%_0%,#3a1212_0%,#170d10_45%,#0f141b_100%)]',
             mood === 'flat' && 'bg-[radial-gradient(120%_120%_at_0%_0%,#0f3a26_0%,#0e1a17_45%,#0f141b_100%)]',
@@ -58,24 +58,24 @@ export function Home({ rates, ratesUpdated, openSheet, go }: { rates: Rates | nu
           {mood === 'up' && <Particles kind="win" count={16} area="box" />}
           {mood === 'down' && <Particles kind="loss" count={10} area="box" />}
 
-          <div className="relative flex flex-wrap items-start justify-between gap-3">
-            <div>
+          <div className="relative flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0">
               <div className="text-sm text-mute">Tu patrimonio</div>
-              <div className={cx('mt-1 text-4xl font-extrabold tracking-tight md:text-5xl', mood === 'up' ? 'text-gold-shimmer' : mood === 'down' ? 'text-red-200' : 'text-ink')}>
+              <div className={cx('mt-0.5 text-[2rem] leading-tight font-extrabold tracking-tight md:text-5xl', mood === 'up' ? 'text-gold-shimmer' : mood === 'down' ? 'text-red-200' : 'text-ink')}>
                 <CountUp value={d.netWorthArs} currency="ARS" decimals={false} />
               </div>
-              <div className="mt-1 text-lg font-semibold text-usd">
+              <div className="text-base font-semibold text-usd md:text-lg">
                 ≈ <CountUp value={d.netWorthUsd} currency="USD" />
               </div>
             </div>
-            <div className="rounded-2xl border border-white/10 bg-black/30 px-3 py-2 text-right backdrop-blur">
-              <div className="text-xs text-mute">Nivel</div>
-              <div className="font-bold">
+            <div className="rounded-2xl border border-white/10 bg-black/30 px-3 py-2 backdrop-blur sm:text-right">
+              <div className="hidden text-xs text-mute sm:block">Nivel</div>
+              <div className="text-sm font-bold md:text-base">
                 <span className="mr-1 inline-block anim-float">{lvl.emoji}</span>
                 {lvl.name}
               </div>
               {lvl.next && (
-                <div className="mt-1 w-36">
+                <div className="mt-1 w-full sm:w-36">
                   <Progress pct={lvl.pct} />
                   <div className="mt-0.5 text-[10px] text-mute">
                     {fmtMoney(lvl.next.min - d.netWorthUsd, 'USD', { decimals: false })} para {lvl.next.emoji} {lvl.next.name}
@@ -85,14 +85,14 @@ export function Home({ rates, ratesUpdated, openSheet, go }: { rates: Rates | nu
             </div>
           </div>
 
-          <div className="relative mt-4 flex flex-wrap items-center gap-2 text-sm">
+          <div className="relative mt-3 flex flex-wrap items-center gap-2 text-xs md:text-sm">
             {mood === 'up' && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/15 px-3 py-1 font-semibold text-amber-300">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/15 px-2.5 py-1 font-semibold text-amber-300">
                 <TrendingUp size={16} /> ¡Vas para arriba! +{fmtMoney(change, 'ARS', { decimals: false })}{prev && prev.ars > 0 ? ` (${fmtNumber(changePct, 1)}%)` : ''} este mes
               </span>
             )}
             {mood === 'down' && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-3 py-1 font-semibold text-red-300">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-2.5 py-1 font-semibold text-red-300">
                 <TrendingDown size={16} />
                 {change < 0 ? `Bajaste ${fmtMoney(-change, 'ARS', { decimals: false })} este mes` : `Este mes gastaste ${fmtMoney(-monthNet, 'ARS', { decimals: false })} más de lo que entró`}
               </span>
@@ -112,10 +112,10 @@ export function Home({ rates, ratesUpdated, openSheet, go }: { rates: Rates | nu
         {(['blue', 'mep', 'oficial', 'ccl', 'tarjeta'] as FxKind[]).map((k) => {
           const q = rates?.[k]
           return (
-            <div key={k} className={cx('min-w-[120px] shrink-0 rounded-2xl border bg-panel px-3 py-2', k === data.settings.valuation ? 'border-accent/60' : 'border-line')}>
-              <div className="text-xs font-semibold text-mute">Dólar {FX_LABEL[k]}</div>
+            <div key={k} className={cx('min-w-[104px] shrink-0 rounded-xl border bg-panel px-2.5 py-1.5', k === data.settings.valuation ? 'border-accent/60' : 'border-line')}>
+              <div className="text-[11px] font-semibold text-mute">{FX_LABEL[k]}</div>
               {q ? (
-                <div className="text-sm">
+                <div className="text-xs md:text-sm">
                   <span className="text-mute">C</span> <span className="font-semibold">{fmtNumber(q.compra, 0)}</span> <span className="text-mute">V</span>{' '}
                   <span className="font-semibold">{fmtNumber(q.venta, 0)}</span>
                 </div>
@@ -132,12 +132,12 @@ export function Home({ rates, ratesUpdated, openSheet, go }: { rates: Rates | nu
       </div>
 
       {/* TARJETAS */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:gap-3">
         <Card onClick={() => go('movs')} className="anim-fade-up">
           <div className="flex items-center gap-2 text-sm text-mute">
             <Wallet size={16} /> Disponible
           </div>
-          <div className="mt-1 text-2xl font-bold">
+          <div className="mt-0.5 text-lg font-bold md:text-2xl">
             <CountUp value={d.availableArs} currency="ARS" decimals={false} />
           </div>
           {d.availableUsd !== 0 && <div className="text-sm text-usd">+ {fmtMoney(d.availableUsd, 'USD')}</div>}
@@ -146,16 +146,16 @@ export function Home({ rates, ratesUpdated, openSheet, go }: { rates: Rates | nu
           <div className="flex items-center gap-2 text-sm text-mute">
             <PiggyBank size={16} /> Reservas
           </div>
-          <div className="mt-1 text-2xl font-bold">
+          <div className="mt-0.5 text-lg font-bold md:text-2xl">
             <CountUp value={d.reservesArs} currency="ARS" decimals={false} />
           </div>
           {d.reservesUsd !== 0 && <div className="text-sm text-usd">+ {fmtMoney(d.reservesUsd, 'USD')}</div>}
         </Card>
-        <Card onClick={() => go('usd')} className={cx('anim-fade-up', d.unrealized > 0 && 'border-emerald-500/40', d.unrealized < 0 && 'border-red-500/40')}>
+        <Card onClick={() => go('usd')} className={cx('anim-fade-up col-span-2 sm:col-span-1', d.unrealized > 0 && 'border-emerald-500/40', d.unrealized < 0 && 'border-red-500/40')}>
           <div className="flex items-center gap-2 text-sm text-mute">
             <DollarSign size={16} /> Tus dólares
           </div>
-          <div className="mt-1 text-2xl font-bold text-usd">
+          <div className="mt-0.5 text-lg font-bold text-usd md:text-2xl">
             <CountUp value={d.pos.holding} currency="USD" />
           </div>
           {d.pos.holding > 0 && d.rate > 0 && (

@@ -54,7 +54,7 @@ export function Dollars({ rates, openSheet }: { rates: Rates | null; openSheet: 
   const tone = totalGain > 0 ? 'gold' : totalGain < 0 ? 'red' : 'none'
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 md:space-y-5">
       <PageHeader
         title="Dólares"
         right={
@@ -72,7 +72,7 @@ export function Dollars({ rates, openSheet }: { rates: Rates | null; openSheet: 
       <Glow tone={tone} className="anim-fade-up">
         <div
           className={cx(
-            'relative p-5 md:p-6',
+            'relative p-4 md:p-6',
             tone === 'gold' ? 'bg-[radial-gradient(120%_120%_at_100%_0%,#0d3b26_0%,#0f1a15_50%,#0f141b_100%)]' : tone === 'red' ? 'bg-[radial-gradient(120%_120%_at_100%_0%,#3a1212_0%,#170d10_50%,#0f141b_100%)]' : 'bg-panel',
           )}
         >
@@ -81,7 +81,7 @@ export function Dollars({ rates, openSheet }: { rates: Rates | null; openSheet: 
           <div className="relative grid grid-cols-2 gap-4 md:grid-cols-4">
             <div className="col-span-2">
               <div className="text-sm text-mute">Tenés</div>
-              <div className="text-4xl font-extrabold text-usd">
+              <div className="text-3xl font-extrabold text-usd md:text-4xl">
                 <CountUp value={d.pos.holding} currency="USD" />
               </div>
               <div className="text-sm text-mute">
@@ -90,7 +90,7 @@ export function Dollars({ rates, openSheet }: { rates: Rates | null; openSheet: 
             </div>
             <div className="col-span-2 rounded-2xl bg-black/25 p-3">
               <div className="text-sm text-mute">Ganancia total (vendida + sin vender)</div>
-              <div className={cx('text-3xl font-extrabold', totalGain > 0 ? 'text-green-shimmer' : totalGain < 0 ? 'text-neg' : '')}>
+              <div className={cx('text-2xl font-extrabold md:text-3xl', totalGain > 0 ? 'text-green-shimmer' : totalGain < 0 ? 'text-neg' : '')}>
                 {totalGain >= 0 ? '+' : '-'}
                 <CountUp value={Math.abs(totalGain)} currency="ARS" decimals={false} />
               </div>

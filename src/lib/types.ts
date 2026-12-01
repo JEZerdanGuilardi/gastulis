@@ -47,7 +47,18 @@ export interface Tx {
   categoryId?: string
   note?: string
   recurringId?: string
+  /** Operación (rulo) a la que pertenece una compra/venta */
+  operationId?: string
   createdAt: number
+}
+
+export interface Operation {
+  id: string
+  name: string
+  note?: string
+  createdAt: number
+  closed: boolean
+  closedAt?: string
 }
 
 export interface Recurring {
@@ -83,6 +94,7 @@ export interface Data {
   txs: Tx[]
   recurring: Recurring[]
   budgets: Budget[]
+  operations: Operation[]
   settings: Settings
 }
 

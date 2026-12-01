@@ -1,5 +1,5 @@
 import { fmtDate } from './format'
-import { isData } from './repo'
+import { isData, normalize } from './repo'
 import { TX_LABEL, type Data } from './types'
 
 const num = (n: number | undefined) => (n === undefined ? '' : String(n).replace('.', ','))
@@ -42,7 +42,7 @@ export function exportJSON(d: Data): string {
 export function importJSON(text: string): Data {
   const d = JSON.parse(text)
   if (!isData(d)) throw new Error('El archivo no es un respaldo de Gastulis')
-  return d
+  return normalize(d)
 }
 
 export function downloadFile(name: string, content: string, mime: string) {

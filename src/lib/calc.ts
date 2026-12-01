@@ -199,3 +199,74 @@ export function netWorthSeries(
   }
   return res
 }
+
+export interface OperationStats {
+  buyUsd: number
+  /** ARS pagados en compras, con comisiones */
+  buyArs: number
+  sellUsd: number
+  /** ARS cobrados en ventas, neto de comisiones */
+  sellArs: number
+  avgBuy: number
+  avgSell: number
+  /** Ganancia realizada dentro de la operación (PPP propio de la operación) */
+  profit: number
+  /** % de ganancia sobre el costo de lo vendido */
+  profitPct: number
+  openUsd: number
+  openCost: number
+  legs: number
+  firstDate?: string
+  lastDate?: string
+}
+
+/** Resultado de una operación (ej. rulito): solo cuenta sus propias compras y ventas. */
+export function operationStats(d: Data, operationId: string): OperationStats {
+  const txs = sortTxs(d.txs.filter((t) => t.operationId === operationId && (t.type === 'fx_buy' || t.type === 'fx_sell')))
+  let buyUsd = 0
+  let buyArs = 0
+  let sellUsd = 0
+  let sellArs = 0
+  let holding = 0
+  let cost = 0
+  let profit = 0
+  let soldCost = 0
+  for (const t of txs) {
+    if (t.type === 'fx_buy') {
+      const usd = t.toAmount ?? 0
+      const ars = t.amount + (t.fee ?? 0)
+      buyUsd += usd
+      buyArs += ars
+      holding += usd
+      cost += ars
+    } else {
+      const avg = holding > EPS ? cost / holding : 0
+      const got = t.toAmount ?? 0
+      sellUsd += t.amount
+      sellArs += got
+      profit += got - t.amount * avg
+      soldCost += t.amount * avg
+      cost -= t.amount * avg
+      holding -= t.amount
+      if (holding <= EPS) {
+        cost = 0
+        if (Math.abs(holding) < EPS) holding = 0
+      }
+    }
+  }
+  return {
+    buyUsd,
+    buyArs,
+    sellUsd,
+    sellArs,
+    avgBuy: buyUsd ? buyArs / buyUsd : 0,
+    avgSell: sellUsd ? sellArs / sellUsd : 0,
+    profit,
+    profitPct: soldCost ? (profit / soldCost) * 100 : 0,
+    openUsd: holding,
+    openCost: cost,
+    legs: txs.length,
+    firstDate: txs[0]?.date,
+    lastDate: txs[txs.length - 1]?.date,
+  }
+}

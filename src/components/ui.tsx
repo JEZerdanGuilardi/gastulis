@@ -9,7 +9,7 @@ export function Card({ children, className, onClick }: { children: ReactNode; cl
   return (
     <div
       onClick={onClick}
-      className={cx('rounded-2xl border border-line bg-panel p-4', onClick && 'cursor-pointer transition hover:border-accent/50', className)}
+      className={cx('rounded-2xl border border-line bg-panel p-3.5 md:p-4', onClick && 'cursor-pointer transition hover:border-accent/50', className)}
     >
       {children}
     </div>
@@ -29,7 +29,7 @@ export function Stat({ label, value, sub, tone }: { label: string; value: ReactN
   return (
     <div>
       <div className="text-xs text-mute">{label}</div>
-      <div className={cx('text-lg font-semibold', tone === 'pos' && 'text-pos', tone === 'neg' && 'text-neg', tone === 'usd' && 'text-usd')}>
+      <div className={cx('text-base font-semibold md:text-lg', tone === 'pos' && 'text-pos', tone === 'neg' && 'text-neg', tone === 'usd' && 'text-usd')}>
         {value}
       </div>
       {sub && <div className="text-xs text-mute">{sub}</div>}
@@ -57,15 +57,15 @@ export function Button({ variant = 'primary', size = 'md', className, ...p }: Bt
 
 export function Field({ label, children, hint, error }: { label: string; children: ReactNode; hint?: ReactNode; error?: string | null }) {
   return (
-    <label className="block">
-      <span className="mb-1 block text-xs font-medium text-mute">{label}</span>
+    <label className="block min-w-0">
+      <span className="mb-1 block truncate text-xs font-medium text-mute">{label}</span>
       {children}
       {error ? <span className="mt-1 block text-xs text-neg">{error}</span> : hint ? <span className="mt-1 block text-xs text-mute">{hint}</span> : null}
     </label>
   )
 }
 
-const inputCls = 'w-full rounded-xl border border-line bg-bg px-3 py-2.5 text-ink outline-none placeholder:text-mute/60 focus:border-accent'
+const inputCls = 'w-full min-w-0 rounded-xl border border-line bg-bg px-3 py-2.5 text-ink outline-none placeholder:text-mute/60 focus:border-accent'
 
 export function Input(p: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...p} className={cx(inputCls, p.className)} />
@@ -98,7 +98,7 @@ export function Segmented<T extends string>({
           type="button"
           onClick={() => onChange(o.value)}
           className={cx(
-            'shrink-0 flex-1 rounded-lg px-3 py-1.5 text-sm whitespace-nowrap transition',
+            'shrink-0 flex-1 rounded-lg px-2.5 py-1.5 text-[13px] whitespace-nowrap transition md:px-3 md:text-sm',
             value === o.value ? 'bg-panel2 font-semibold text-ink shadow' : 'text-mute hover:text-ink',
           )}
         >
@@ -136,7 +136,7 @@ export function Modal({ open, onClose, title, children, wide }: { open: boolean;
             <X size={20} />
           </button>
         </div>
-        <div className="p-5">{children}</div>
+        <div className="p-4 md:p-5">{children}</div>
       </div>
     </div>
   )
@@ -158,7 +158,7 @@ export function Progress({ pct, tone }: { pct: number; tone?: 'neg' | 'warn' | '
 export function PageHeader({ title, right }: { title: string; right?: ReactNode }) {
   return (
     <div className="mb-4 flex items-center justify-between gap-2">
-      <h1 className="text-2xl font-bold">{title}</h1>
+      <h1 className="text-xl font-bold md:text-2xl">{title}</h1>
       {right}
     </div>
   )

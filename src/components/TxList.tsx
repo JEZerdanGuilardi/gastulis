@@ -53,7 +53,8 @@ export function TxRow({ t, onClick, sales }: { t: Tx; onClick?: () => void; sale
       </span>
     )
     title = `${buy ? 'Compra' : 'Venta'} ${fmtMoney(usd, 'USD')}`
-    sub = [t.fxKind && FX_LABEL[t.fxKind], t.place, t.rate && `a ${fmtNumber(t.rate)}`].filter(Boolean).join(' · ')
+    const op = t.operationId ? data.operations.find((o) => o.id === t.operationId) : undefined
+    sub = [op && `🔁 ${op.name}`, t.fxKind && FX_LABEL[t.fxKind], t.place, t.rate && `a ${fmtNumber(t.rate)}`].filter(Boolean).join(' · ')
     const profit = !buy && sales?.[t.id]?.profit
     amount = (
       <div className="text-right">

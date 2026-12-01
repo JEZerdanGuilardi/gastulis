@@ -45,6 +45,7 @@ export function seedData(): Data {
     txs: [],
     recurring: [],
     budgets: [],
+    operations: [],
     settings: { valuation: 'mep' },
   }
 }

@@ -25,7 +25,7 @@ export function Reserves({ rates, openSheet, onNewReserve }: { rates: Rates | nu
       />
       <Card className="bg-[radial-gradient(120%_120%_at_0%_0%,#3b2a07_0%,#121821_60%)]">
         <div className="text-sm text-mute">Total apartado</div>
-        <div className="text-3xl font-extrabold text-amber-300">
+        <div className="text-2xl font-extrabold text-amber-300 md:text-3xl">
           <CountUp value={d.reservesArs} currency="ARS" decimals={false} />
         </div>
         {d.reservesUsd > 0 && <div className="font-semibold text-usd">+ {fmtMoney(d.reservesUsd, 'USD')}</div>}
@@ -53,7 +53,7 @@ export function Reserves({ rates, openSheet, onNewReserve }: { rates: Rates | nu
                     <span className="h-3 w-3 rounded-full" style={{ background: r.color }} />
                     {r.name} {done && '🏆'}
                   </div>
-                  <div className="mt-1 text-2xl font-bold">{fmtMoney(bal, r.currency, { decimals: false })}</div>
+                  <div className="mt-1 text-xl font-bold md:text-2xl">{fmtMoney(bal, r.currency, { decimals: false })}</div>
                 </div>
                 {r.goalAmount ? (
                   <div className="text-right text-sm">
