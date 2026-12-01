@@ -1,7 +1,7 @@
 import { ArrowDownCircle, ArrowUpCircle, MapPin } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { SheetInit } from '../components/AddSheet'
-import { C_BUY, C_SELL, DollarHistoryChart } from '../components/charts'
+import { DollarHistoryChart } from '../components/charts'
 import { CountUp, Glow, Particles } from '../components/fx'
 import { TxList } from '../components/TxList'
 import { Button, Card, Empty, PageHeader, SectionTitle, Segmented, Stat, cx } from '../components/ui'
@@ -121,15 +121,6 @@ export function Dollars({ rates, openSheet }: { rates: Rates | null; openSheet: 
         ) : (
           <Empty>Cargando histórico… (necesita internet)</Empty>
         )}
-        <div className="mt-2 flex flex-wrap gap-3 text-xs text-mute">
-          <span className="flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full" style={{ background: C_BUY }} /> tus compras
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rotate-45" style={{ background: C_SELL }} /> tus ventas
-          </span>
-          <span>– – tu promedio</span>
-        </div>
       </Card>
 
       <div className="grid gap-5 lg:grid-cols-2">

@@ -16,7 +16,7 @@ function short(n: number) {
   const a = Math.abs(n)
   if (a >= 1e9) return `${fmtNumber(n / 1e9, 1)}B`
   if (a >= 1e6) return `${fmtNumber(n / 1e6, 1)}M`
-  if (a >= 1e3) return `${fmtNumber(n / 1e3, 0)}k`
+  if (a >= 1e4) return `${fmtNumber(n / 1e3, 0)}k`
   return fmtNumber(n, 0)
 }
 

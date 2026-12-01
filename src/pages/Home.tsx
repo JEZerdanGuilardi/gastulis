@@ -88,7 +88,7 @@ export function Home({ rates, ratesUpdated, openSheet, go }: { rates: Rates | nu
           <div className="relative mt-4 flex flex-wrap items-center gap-2 text-sm">
             {mood === 'up' && (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/15 px-3 py-1 font-semibold text-amber-300">
-                <TrendingUp size={16} /> ¡Vas para arriba! +{fmtMoney(change, 'ARS', { decimals: false })} ({fmtNumber(changePct, 1)}%) este mes
+                <TrendingUp size={16} /> ¡Vas para arriba! +{fmtMoney(change, 'ARS', { decimals: false })}{prev && prev.ars > 0 ? ` (${fmtNumber(changePct, 1)}%)` : ''} este mes
               </span>
             )}
             {mood === 'down' && (

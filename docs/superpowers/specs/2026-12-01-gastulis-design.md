@@ -155,3 +155,13 @@ carpetas, cómo cachear cotizaciones, formato exacto del CSV.
 1. Aprobar la creación del proyecto en Supabase (y confirmar que es gratis).
 2. Elegir email/contraseña del único usuario (los escribe él/ella, no Claude).
 3. Crear/entrar a la cuenta del hosting para publicar (Netlify o Vercel).
+
+## Cambios pedidos durante la implementación (2026-12-01)
+
+- **Primero una versión local para probar:** los datos se guardan en el navegador (detrás de la
+  interfaz `Repo`), con respaldo JSON. Supabase y la publicación quedan para la fase 2.
+- **Visualmente llamativa:** tarjeta de patrimonio dorada con monedas y lluvia de billetes cuando
+  vas bien; destello rojo y flechas cayendo cuando perdés. Celebración al guardar (venta con
+  ganancia → "¡Ganaste $X!" con lluvia de plata; venta con pérdida o mes en rojo → animación
+  roja). Números que cuentan hasta el valor. Niveles de patrimonio en USD (Arrancando →
+  Magnate). Respeta "reducir movimiento" del sistema.

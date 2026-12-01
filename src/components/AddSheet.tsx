@@ -160,6 +160,9 @@ export function AddSheet({ init, onClose, rates }: { init: SheetInit | null; onC
 
   const fxTotal = isFx && nUsd && nRate ? nUsd * nRate : 0
 
+  const outflow = type === 'fx_buy' ? fxTotal + nFee : type === 'expense' || type === 'transfer' ? (nAmount ?? 0) : 0
+  const warn = !error && acc && outflow > 0 && (balNoEdit[accountId] ?? 0) - outflow < -1e-9 ? `Ojo: ${acc.name} quedaría en ${fmtMoney((balNoEdit[accountId] ?? 0) - outflow, acc.currency, { decimals: false })}` : null
+
   const save = () => {
     setTried(true)
     if (error || !acc) return
@@ -399,6 +402,7 @@ export function AddSheet({ init, onClose, rates }: { init: SheetInit | null; onC
         )}
 
         {tried && error && <div className="rounded-xl bg-neg/10 p-3 text-sm text-neg">{error}</div>}
+        {warn && <div className="rounded-xl bg-amber-500/10 p-3 text-sm text-amber-300">{warn}</div>}
 
         <div className="flex gap-2 pt-1">
           {editing && (
