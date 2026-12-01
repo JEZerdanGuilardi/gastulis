@@ -93,7 +93,7 @@ function FullApp({ onPhoneMode }: { onPhoneMode: () => void }) {
         <div className="mt-auto px-2 text-[11px] text-mute">Datos guardados en este navegador</div>
       </aside>
 
-      <main className="mx-auto w-full max-w-5xl px-3 pt-3 pb-28 md:px-8 md:pt-8 md:pb-10">
+      <main className="mx-auto w-full min-w-0 max-w-5xl px-3 pt-3 pb-28 md:px-8 md:pt-8 md:pb-10">
         <div className="mb-3 flex items-center gap-2 md:hidden">
           <img src={`${import.meta.env.BASE_URL}icon.svg`} className="h-7 w-7" alt="" />
           <span className="text-base font-extrabold">Gastulis</span>
