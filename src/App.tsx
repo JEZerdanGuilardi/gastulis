@@ -1,10 +1,13 @@
-import { BarChart3, DollarSign, Home as HomeIcon, List, MoreHorizontal, PiggyBank, Plus, Repeat2, Settings as SettingsIcon, Smartphone } from 'lucide-react'
+import { BarChart3, DollarSign, HandCoins, Home as HomeIcon, List, MoreHorizontal, PiggyBank, Plus, Repeat2, Settings as SettingsIcon, Smartphone } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { AddSheet, type SheetInit } from './components/AddSheet'
 import { CelebrationLayer } from './components/fx'
 import { cx } from './components/ui'
+import { readyToDecide } from './lib/calc'
 import { useRates } from './lib/rates'
+import { useData } from './lib/store'
 import type { Account } from './lib/types'
+import { Buy } from './pages/Buy'
 import { Dollars } from './pages/Dollars'
 import { Home, type Page } from './pages/Home'
 import { Movements } from './pages/Movements'
@@ -18,6 +21,7 @@ import { AccountEditor, Settings } from './pages/Settings'
 
 const NAV: { id: Page; label: string; icon: typeof HomeIcon }[] = [
   { id: 'home', label: 'Inicio', icon: HomeIcon },
+  { id: 'buy', label: '¿Lo compro?', icon: HandCoins },
   { id: 'movs', label: 'Movimientos', icon: List },
   { id: 'usd', label: 'Dólares', icon: DollarSign },
   { id: 'ops', label: 'Operaciones', icon: Repeat2 },
@@ -27,7 +31,7 @@ const NAV: { id: Page; label: string; icon: typeof HomeIcon }[] = [
   { id: 'settings', label: 'Ajustes', icon: SettingsIcon },
 ]
 
-const MORE: Page[] = ['movs', 'reserves', 'reports', 'sync', 'settings']
+const MORE: Page[] = ['buy', 'movs', 'reserves', 'reports', 'sync', 'settings']
 
 const readPage = (): Page => {
   const h = location.hash.slice(1) as Page
@@ -52,6 +56,8 @@ function FullApp({ onPhoneMode }: { onPhoneMode: () => void }) {
   const [sheet, setSheet] = useState<SheetInit | null>(null)
   const [account, setAccount] = useState<Partial<Account> | null>(null)
   const [more, setMore] = useState(false)
+  const { data } = useData()
+  const readyBuys = data.thinking.filter((t) => readyToDecide(t, Date.now())).length
 
   useEffect(() => {
     const on = () => setPage(readPage())
@@ -87,6 +93,7 @@ function FullApp({ onPhoneMode }: { onPhoneMode: () => void }) {
               className={cx('flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition', page === n.id ? 'bg-panel2 font-semibold text-ink' : 'text-mute hover:bg-panel2/60 hover:text-ink')}
             >
               <n.icon size={18} className={page === n.id ? 'text-accent' : ''} /> {n.label}
+              {n.id === 'buy' && readyBuys > 0 && <span className="ml-auto rounded-full bg-amber-400 px-1.5 text-[11px] font-bold text-bg">{readyBuys}</span>}
             </button>
           ))}
         </nav>
@@ -100,6 +107,7 @@ function FullApp({ onPhoneMode }: { onPhoneMode: () => void }) {
         </div>
         <div key={page} className="anim-fade-up">
           {page === 'home' && <Home rates={rates} ratesUpdated={updated} openSheet={openSheet} go={go} />}
+          {page === 'buy' && <Buy rates={rates} openSheet={openSheet} />}
           {page === 'movs' && <Movements rates={rates} openSheet={openSheet} />}
           {page === 'usd' && <Dollars rates={rates} openSheet={openSheet} />}
           {page === 'ops' && <Operations openSheet={openSheet} />}
@@ -121,13 +129,17 @@ function FullApp({ onPhoneMode }: { onPhoneMode: () => void }) {
             </button>
           </div>
           <TabBtn active={page === 'ops'} onClick={() => go('ops')} icon={Repeat2} label="Rulos" />
-          <TabBtn active={MORE.includes(page) || more} onClick={() => setMore(!more)} icon={MoreHorizontal} label="Más" />
+          <div className="relative">
+            <TabBtn active={MORE.includes(page) || more} onClick={() => setMore(!more)} icon={MoreHorizontal} label="Más" />
+            {readyBuys > 0 && <span className="pointer-events-none absolute top-1.5 right-1/4 h-2.5 w-2.5 rounded-full bg-amber-400" />}
+          </div>
         </div>
         {more && (
           <div className="anim-pop absolute right-3 bottom-20 w-48 overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl">
             {NAV.filter((n) => MORE.includes(n.id)).map((n) => (
               <button key={n.id} onClick={() => go(n.id)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-panel2">
                 <n.icon size={18} className="text-accent" /> {n.label}
+                {n.id === 'buy' && readyBuys > 0 && <span className="ml-auto rounded-full bg-amber-400 px-1.5 text-[11px] font-bold text-bg">{readyBuys}</span>}
               </button>
             ))}
           </div>

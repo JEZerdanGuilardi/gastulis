@@ -40,6 +40,13 @@ describe('localRepo', () => {
     localRepo.save(d)
     expect(localRepo.load()).toEqual(d)
   })
+
+  it('datos viejos sin "Pensándolo" arrancan con la lista vacía', () => {
+    const old: Partial<ReturnType<typeof seedData>> = seedData()
+    delete old.thinking
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(old))
+    expect(localRepo.load().thinking).toEqual([])
+  })
 })
 
 describe('export / import', () => {

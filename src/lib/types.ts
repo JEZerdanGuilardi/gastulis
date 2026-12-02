@@ -85,6 +85,27 @@ export interface Settings {
   valuation: Valuation
   /** Cotización manual de respaldo si no hay internet */
   manualRate?: number
+  /** ¿Lo compro?: desde este monto (ARS) la compra espera 24 h en "Pensándolo" */
+  buyHoldAmount?: number
+  /** ¿Lo compro?: % del libre o del tope a partir del cual el semáforo da amarillo */
+  buyYellowPct?: number
+}
+
+/** Compra que se está pensando (freno de 24 h) o que ya se decidió. */
+export interface ThinkItem {
+  id: string
+  /** cuándo se mandó a pensar (ms) */
+  createdAt: number
+  /** monto total en ARS */
+  amount: number
+  categoryId?: string
+  note: string
+  /** cuotas sin interés (1 = contado) */
+  installments: number
+  status: 'waiting' | 'bought' | 'skipped'
+  decidedAt?: number
+  /** gasto cargado al comprarlo */
+  txId?: string
 }
 
 export interface Data {
@@ -95,6 +116,8 @@ export interface Data {
   recurring: Recurring[]
   budgets: Budget[]
   operations: Operation[]
+  /** Lista "Pensándolo" de ¿Lo compro? */
+  thinking: ThinkItem[]
   settings: Settings
 }
 

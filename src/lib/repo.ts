@@ -25,7 +25,7 @@ export function isData(x: unknown): x is Data {
 
 /** Completa campos agregados en versiones nuevas (datos viejos siguen funcionando). */
 export function normalize(d: Data): Data {
-  return { ...d, operations: d.operations ?? [] }
+  return { ...d, operations: d.operations ?? [], thinking: d.thinking ?? [] }
 }
 
 export const localRepo: Repo = {

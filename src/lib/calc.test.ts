@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { balances, budgetStatus, byCategory, dueRecurring, monthTotals, netWorthSeries, operationStats, usdPosition } from './calc'
-import type { Account, Data, Tx } from './types'
+import { balances, budgetStatus, byCategory, dueRecurring, isFrequentCategory, monthTotals, netWorthSeries, operationStats, purchaseCheck, readyToDecide, usdPosition } from './calc'
+import type { Account, Data, Recurring, ThinkItem, Tx } from './types'
 
 const acc = (id: string, currency: 'ARS' | 'USD', extra: Partial<Account> = {}): Account => ({
   id, name: id, currency, kind: 'cash', isReserve: false, initialBalance: 0, archived: false, color: '#fff', ...extra,
@@ -21,6 +21,7 @@ const base = (txs: Tx[], accounts?: Account[]): Data => ({
   recurring: [],
   budgets: [],
   operations: [],
+  thinking: [],
   settings: { valuation: 'mep' },
 })
 
@@ -203,5 +204,142 @@ describe('operationStats (rulito)', () => {
   it('pérdida', () => {
     const d = base([inOp(buy('2026-05-01', 100, 1200)), inOp(sell('2026-05-02', 100, 1100))])
     expect(operationStats(d, 'op1').profit).toBe(-10000)
+  })
+})
+
+describe('purchaseCheck (¿Lo compro?)', () => {
+  const TODAY = '2026-12-10'
+  const rec = (r: Partial<Recurring> & Pick<Recurring, 'amount'>): Recurring => ({
+    id: `r${++seq}`, type: 'expense', accountId: 'ars', categoryId: 'fun', dayOfMonth: 20, note: '', active: true, ...r,
+  })
+  const accs = () => [
+    acc('ars', 'ARS', { initialBalance: 100_000 }),
+    acc('fondo', 'ARS', { initialBalance: 1_000_000, isReserve: true }),
+    acc('usd', 'USD', { initialBalance: 500 }),
+  ]
+
+  it('libre = disponible ARS (sin reservas ni USD) menos fijos que faltan este mes', () => {
+    const d = base([], accs())
+    d.recurring = [
+      rec({ amount: 30_000 }), // falta
+      rec({ amount: 10_000, lastDone: '2026-12' }), // ya cargado este mes
+      rec({ amount: 5_000, active: false }), // inactivo
+      rec({ amount: 7_000, accountId: 'fondo' }), // sale de una reserva: no toca lo libre
+      rec({ amount: 50_000, type: 'income' }), // ingresos no se suman
+    ]
+    const c = purchaseCheck(d, { amount: 10_000 }, { today: TODAY })
+    expect(c.available).toBe(100_000)
+    expect(c.pendingFixed).toBe(30_000)
+    expect(c.free).toBe(70_000)
+    expect(c.freeAfter).toBe(60_000)
+    expect(c.light).toBe('green')
+  })
+
+  it('nunca cuenta la reserva como plata disponible', () => {
+    const d = base([], accs())
+    const c = purchaseCheck(d, { amount: 150_000 }, { today: TODAY })
+    expect(c.free).toBe(100_000)
+    expect(c.light).toBe('red')
+    expect(c.reason).toBe('free')
+  })
+
+  it('amarillo si se come el 80 % o más de lo libre', () => {
+    const d = base([], accs())
+    expect(purchaseCheck(d, { amount: 79_000 }, { today: TODAY }).light).toBe('green')
+    expect(purchaseCheck(d, { amount: 80_000 }, { today: TODAY }).light).toBe('yellow')
+    expect(purchaseCheck(d, { amount: 50_000 }, { today: TODAY, yellowPct: 50 }).light).toBe('yellow')
+  })
+
+  it('sin presupuesto en la categoría solo mira lo libre, pero informa la acumulación', () => {
+    const d = base(
+      [
+        tx({ date: '2026-12-02', type: 'expense', accountId: 'ars', amount: 5_000, categoryId: 'food' }),
+        tx({ date: '2026-12-05', type: 'expense', accountId: 'ars', amount: 7_000, categoryId: 'food' }),
+        tx({ date: '2026-11-28', type: 'expense', accountId: 'ars', amount: 9_000, categoryId: 'food' }),
+      ],
+      accs(),
+    )
+    const c = purchaseCheck(d, { amount: 3_000, categoryId: 'food' }, { today: TODAY })
+    expect(c.cat?.spent).toBe(12_000)
+    expect(c.cat?.count).toBe(2)
+    expect(c.cat?.after).toBe(15_000)
+    expect(c.cat?.limit).toBeUndefined()
+    expect(c.cat?.light).toBeUndefined()
+    expect(c.light).toBe('green')
+  })
+
+  it('al borde del tope de la categoría da amarillo aunque sobre plata', () => {
+    const d = base([tx({ date: '2026-12-02', type: 'expense', accountId: 'ars', amount: 15_000, categoryId: 'food' })], accs())
+    d.budgets = [{ categoryId: 'food', monthly: 20_000 }]
+    const c = purchaseCheck(d, { amount: 2_000, categoryId: 'food' }, { today: TODAY })
+    expect(c.cat?.pct).toBe(85)
+    expect(c.light).toBe('yellow')
+    expect(c.reason).toBe('cat')
+  })
+
+  it('pasarse del tope da rojo', () => {
+    const d = base([tx({ date: '2026-12-02', type: 'expense', accountId: 'ars', amount: 19_000, categoryId: 'food' })], accs())
+    d.budgets = [{ categoryId: 'food', monthly: 20_000 }]
+    const c = purchaseCheck(d, { amount: 2_000, categoryId: 'food' }, { today: TODAY })
+    expect(c.light).toBe('red')
+    expect(c.reason).toBe('cat')
+  })
+
+  it('el rojo gana sobre el amarillo', () => {
+    const d = base([], accs())
+    d.budgets = [{ categoryId: 'fun', monthly: 1_000_000 }]
+    const c = purchaseCheck(d, { amount: 850_000, categoryId: 'fun' }, { today: TODAY })
+    expect(c.light).toBe('red')
+    expect(c.reason).toBe('free')
+  })
+
+  it('en cuotas mira el impacto mensual y arma el calendario con los fijos', () => {
+    const d = base([], accs())
+    d.recurring = [rec({ amount: 30_000 }), rec({ amount: 40_000, type: 'income' })]
+    const c = purchaseCheck(d, { amount: 90_000, installments: 3 }, { today: TODAY })
+    expect(c.monthly).toBe(30_000)
+    expect(c.freeAfter).toBe(40_000)
+    expect(c.light).toBe('green')
+    expect(c.schedule).toEqual([
+      { month: '2026-12', fixed: 30_000, income: 40_000, installment: 30_000 },
+      { month: '2027-01', fixed: 30_000, income: 40_000, installment: 30_000 },
+      { month: '2027-02', fixed: 30_000, income: 40_000, installment: 30_000 },
+    ])
+  })
+
+  it('el freno de 24 h mira el monto total, aunque sea en cuotas', () => {
+    const d = base([], accs())
+    expect(purchaseCheck(d, { amount: 19_999 }, { today: TODAY }).hold).toBe(false)
+    expect(purchaseCheck(d, { amount: 20_000 }, { today: TODAY }).hold).toBe(true)
+    expect(purchaseCheck(d, { amount: 60_000, installments: 6 }, { today: TODAY }).hold).toBe(true)
+    expect(purchaseCheck(d, { amount: 60_000 }, { today: TODAY, holdAmount: 100_000 }).hold).toBe(false)
+  })
+
+  it('gastos en USD del mes cuentan para la categoría al precio dado', () => {
+    const d = base([tx({ date: '2026-12-02', type: 'expense', accountId: 'usd', amount: 10, categoryId: 'food' })], accs())
+    expect(purchaseCheck(d, { amount: 1, categoryId: 'food' }, { today: TODAY, usdRate: 1000 }).cat?.spent).toBe(10_000)
+  })
+})
+
+describe('isFrequentCategory', () => {
+  it('por nombre (comida) o por uso (4+ veces en 30 días)', () => {
+    const d = base([])
+    d.categories = d.categories.map((c) => (c.id === 'fun' ? { ...c, name: 'Ropa' } : c))
+    expect(isFrequentCategory(d, 'food', '2026-12-10')).toBe(true)
+    expect(isFrequentCategory(d, 'fun', '2026-12-10')).toBe(false)
+    const days = ['2026-11-15', '2026-11-20', '2026-12-01', '2026-12-05']
+    d.txs = days.map((date) => tx({ date, type: 'expense', accountId: 'ars', amount: 1, categoryId: 'fun' }))
+    expect(isFrequentCategory(d, 'fun', '2026-12-10')).toBe(true)
+    expect(isFrequentCategory(d, 'fun', '2027-01-20')).toBe(false)
+  })
+})
+
+describe('readyToDecide', () => {
+  const item = (createdAt: number, status: ThinkItem['status'] = 'waiting'): ThinkItem => ({ id: 'x', createdAt, amount: 1, note: '', installments: 1, status })
+  const H = 3_600_000
+  it('pasa a decidir recién a las 24 h', () => {
+    expect(readyToDecide(item(0), 23 * H)).toBe(false)
+    expect(readyToDecide(item(0), 24 * H)).toBe(true)
+    expect(readyToDecide(item(0, 'skipped'), 48 * H)).toBe(false)
   })
 })

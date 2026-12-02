@@ -2,6 +2,7 @@ import { Archive, Download, Pencil, Plus, Repeat, Trash2, Upload } from 'lucide-
 import { useRef, useState } from 'react'
 import { CatIcon, ICONS, PALETTE } from '../components/icons'
 import { Button, Card, Field, Input, Modal, PageHeader, SectionTitle, Segmented, Select, cx } from '../components/ui'
+import { BUY_DEFAULTS } from '../lib/calc'
 import { useDerived } from '../lib/derive'
 import { downloadFile, exportCSV, exportJSON, importJSON } from '../lib/exportData'
 import { fmtMoney, parseAmount, todayISO } from '../lib/format'
@@ -440,6 +441,34 @@ export function Settings({ rates, editAccount }: { rates: Rates | null; editAcco
             placeholder="Ej: 1200"
           />
         </Field>
+      </Card>
+
+      <Card className="space-y-3">
+        <SectionTitle>¿Lo compro?</SectionTitle>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Freno de 24 h desde" hint={`Compras de este monto o más esperan 24 h en Pensándolo (hoy: ${fmtMoney(data.settings.buyHoldAmount ?? BUY_DEFAULTS.holdAmount, 'ARS', { decimals: false })})`}>
+            <Input
+              inputMode="decimal"
+              defaultValue={str(data.settings.buyHoldAmount ?? BUY_DEFAULTS.holdAmount)}
+              onBlur={(e) => {
+                const n = parseAmount(e.target.value)
+                actions.setSettings({ buyHoldAmount: n && n > 0 ? n : undefined })
+              }}
+              placeholder={String(BUY_DEFAULTS.holdAmount)}
+            />
+          </Field>
+          <Field label="Amarillo desde (%)" hint="Si la compra se come este % de lo libre del mes o del tope de la categoría">
+            <Input
+              inputMode="numeric"
+              defaultValue={str(data.settings.buyYellowPct ?? BUY_DEFAULTS.yellowPct)}
+              onBlur={(e) => {
+                const n = parseAmount(e.target.value)
+                actions.setSettings({ buyYellowPct: n && n > 0 && n <= 100 ? n : undefined })
+              }}
+              placeholder={String(BUY_DEFAULTS.yellowPct)}
+            />
+          </Field>
+        </div>
       </Card>
 
       <Card className="space-y-3">

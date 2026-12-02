@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { localRepo, type Repo } from './repo'
+import { localRepo, normalize, type Repo } from './repo'
 import { uid } from './seed'
-import type { Account, Budget, Category, Data, Operation, Recurring, Settings, Tx } from './types'
+import type { Account, Budget, Category, Data, Operation, Recurring, Settings, ThinkItem, Tx } from './types'
 
 export interface Actions {
   addTx(t: Omit<Tx, 'id' | 'createdAt'>): Tx
@@ -19,6 +19,10 @@ export interface Actions {
   upsertOperation(o: Omit<Operation, 'id' | 'createdAt'> & { id?: string; createdAt?: number }): Operation
   /** Borra la operación; con `withTxs` también borra sus compras/ventas, si no las deja sueltas */
   deleteOperation(id: string, withTxs: boolean): void
+  /** Agrega una compra a la lista Pensándolo (o la registra ya decidida) */
+  addThink(t: Omit<ThinkItem, 'id' | 'createdAt'>): ThinkItem
+  decideThink(id: string, status: 'bought' | 'skipped', txId?: string): void
+  deleteThink(id: string): void
   importData(d: Data): void
   resetAll(): void
 }
@@ -125,8 +129,19 @@ export function DataProvider({ children, repo = localRepo }: { children: ReactNo
           txs: withTxs ? d.txs.filter((t) => t.operationId !== id) : d.txs.map((t) => (t.operationId === id ? { ...t, operationId: undefined } : t)),
         }))
       },
+      addThink(t) {
+        const it: ThinkItem = { ...t, id: uid(), createdAt: Date.now() }
+        upd((d) => ({ ...d, thinking: [...d.thinking, it] }))
+        return it
+      },
+      decideThink(id, status, txId) {
+        upd((d) => ({ ...d, thinking: d.thinking.map((x) => (x.id === id ? { ...x, status, txId, decidedAt: Date.now() } : x)) }))
+      },
+      deleteThink(id) {
+        upd((d) => ({ ...d, thinking: d.thinking.filter((x) => x.id !== id) }))
+      },
       importData(nd) {
-        setData(nd)
+        setData(normalize(nd))
       },
       resetAll() {
         localStorage.removeItem('gastulis:v1')

@@ -1,18 +1,18 @@
-import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Check, DollarSign, PiggyBank, RefreshCw, TrendingDown, TrendingUp, Wallet } from 'lucide-react'
+import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Check, DollarSign, HandCoins, Hourglass, PiggyBank, RefreshCw, TrendingDown, TrendingUp, Wallet } from 'lucide-react'
 import { useMemo } from 'react'
 import { TrendChart } from '../components/charts'
 import { CountUp, FloatingCoins, Glow, Particles, levelFor } from '../components/fx'
 import { TxList } from '../components/TxList'
 import { Button, Card, Empty, Progress, SectionTitle, cx } from '../components/ui'
 import type { SheetInit } from '../components/AddSheet'
-import { budgetStatus, dueRecurring, monthTotals, netWorthSeries } from '../lib/calc'
+import { budgetStatus, dueRecurring, monthTotals, netWorthSeries, readyToDecide } from '../lib/calc'
 import { useDerived } from '../lib/derive'
 import { fmtMoney, fmtMonth, fmtNumber, todayISO } from '../lib/format'
 import { rateAtFactory, useHistory, type Rates } from '../lib/rates'
 import { useData } from '../lib/store'
 import { FX_LABEL, type FxKind } from '../lib/types'
 
-export type Page = 'home' | 'movs' | 'usd' | 'ops' | 'reserves' | 'reports' | 'sync' | 'settings'
+export type Page = 'home' | 'buy' | 'movs' | 'usd' | 'ops' | 'reserves' | 'reports' | 'sync' | 'settings'
 
 export function Home({ rates, ratesUpdated, openSheet, go }: { rates: Rates | null; ratesUpdated: string | null; openSheet: (i: SheetInit) => void; go: (p: Page) => void }) {
   const { data, actions } = useData()
@@ -34,6 +34,9 @@ export function Home({ rates, ratesUpdated, openSheet, go }: { rates: Rates | nu
   const due = dueRecurring(data, today)
   const budgets = budgetStatus(data, month, d.rate).filter((b) => b.pct >= 80)
   const catName = (id: string) => data.categories.find((c) => c.id === id)?.name ?? '?'
+  const thinkNow = Date.now()
+  const thinking = data.thinking.filter((t) => t.status === 'waiting')
+  const readyBuys = thinking.filter((t) => readyToDecide(t, thinkNow))
 
   const confirmRecurring = (id: string) => {
     const r = data.recurring.find((x) => x.id === id)
@@ -166,6 +169,26 @@ export function Home({ rates, ratesUpdated, openSheet, go }: { rates: Rates | nu
           )}
         </Card>
       </div>
+
+      {/* ¿LO COMPRO? */}
+      <Card onClick={() => go('buy')} className={cx('flex items-center gap-3', readyBuys.length > 0 && 'border-amber-400/60')}>
+        {readyBuys.length > 0 ? <Hourglass className="shrink-0 text-amber-300" size={22} /> : <HandCoins className="shrink-0 text-accent" size={22} />}
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-semibold">
+            {readyBuys.length === 0
+              ? '¿Tenés ganas de comprar algo?'
+              : readyBuys.length === 1
+                ? `${readyBuys[0].note || 'Una compra'} ya cumplió las 24 h`
+                : `${readyBuys.length} compras ya cumplieron las 24 h`}
+          </div>
+          <div className="text-xs text-mute">
+            {readyBuys.length > 0 ? 'Entrá y decidí con la cabeza fría' : thinking.length > 0 ? `${thinking.length} en Pensándolo · fijate antes si te da` : 'Fijate antes si te da'}
+          </div>
+        </div>
+        <Button size="sm" variant={readyBuys.length > 0 ? 'primary' : 'soft'}>
+          {readyBuys.length > 0 ? 'Decidir' : '¿Lo compro?'}
+        </Button>
+      </Card>
 
       {/* PENDIENTES */}
       {due.length > 0 && (
