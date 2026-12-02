@@ -12,7 +12,7 @@ export function Sync({ rates, onPhoneMode }: { rates: Rates | null; onPhoneMode:
   const { data, actions } = useData()
   const d = useDerived(data, rates)
   const [tab, setTab] = useState<'recv' | 'send'>('recv')
-  const [result, setResult] = useState<{ added: number; skipped: number } | null>(null)
+  const [result, setResult] = useState<{ added: number; skipped: number; thought: number } | null>(null)
   const [snapPayload, setSnapPayload] = useState('')
   const [scanKey, setScanKey] = useState(0)
 
@@ -26,10 +26,11 @@ export function Sync({ rates, onPhoneMode }: { rates: Rates | null; onPhoneMode:
       alert('Ese QR no tiene movimientos del celular')
       return
     }
-    const r = applyPhoneEntries(data, b.e)
-    if (r.added > 0) actions.importData(r.data)
-    setResult({ added: r.added, skipped: r.skipped })
-    if (r.added > 0) celebrate({ kind: 'income', title: `¡${r.added} movimiento${r.added > 1 ? 's' : ''} del celular!`, subtitle: r.skipped ? `${r.skipped} ya estaban cargados` : undefined })
+    const r = applyPhoneEntries(data, b.e, b.th ?? [])
+    if (r.added > 0 || r.thought > 0) actions.importData(r.data)
+    setResult({ added: r.added, skipped: r.skipped, thought: r.thought })
+    if (r.added === 0 && r.thought > 0) celebrate({ kind: 'neutral', title: 'Pensándolo actualizado', subtitle: `${r.thought} compra${r.thought > 1 ? 's' : ''} del celular` })
+    else if (r.added > 0) celebrate({ kind: 'income', title: `¡${r.added} movimiento${r.added > 1 ? 's' : ''} del celular!`, subtitle: r.skipped ? `${r.skipped} ya estaban cargados` : undefined })
     else celebrate({ kind: 'neutral', title: 'Nada nuevo', subtitle: 'Esos movimientos ya estaban cargados' })
   }
 
@@ -58,9 +59,14 @@ export function Sync({ rates, onPhoneMode }: { rates: Rates | null; onPhoneMode:
             <div className="space-y-3 text-center">
               <CheckCircle2 size={48} className="mx-auto text-accent" />
               <div className="text-lg font-semibold">
-                {result.added > 0 ? `Se agregaron ${result.added} movimiento${result.added > 1 ? 's' : ''}` : 'No había nada nuevo'}
+                {result.added > 0 ? `Se agregaron ${result.added} movimiento${result.added > 1 ? 's' : ''}` : result.thought > 0 ? 'Sin movimientos nuevos' : 'No había nada nuevo'}
               </div>
               {result.skipped > 0 && <div className="text-sm text-mute">{result.skipped} ya estaban cargados (no se duplicaron)</div>}
+              {result.thought > 0 && (
+                <div className="text-sm text-mute">
+                  {result.thought} compra{result.thought > 1 ? 's' : ''} de ¿Lo compro? actualizada{result.thought > 1 ? 's' : ''} en Pensándolo
+                </div>
+              )}
               <div className="text-sm text-mute">
                 Ahora en el celular tocá <b>Listo, ya lo pasé</b>.
               </div>
@@ -82,7 +88,7 @@ export function Sync({ rates, onPhoneMode }: { rates: Rates | null; onPhoneMode:
         <Card className="space-y-3">
           <SectionTitle>Mandar resumen al celular</SectionTitle>
           <p className="text-sm text-mute">
-            En el celular tocá <b>Escanear resumen</b>. Le pasa tu patrimonio, dólares, rulitos abiertos y tus cuentas/categorías para que anotes con los mismos nombres.
+            En el celular tocá <b>Escanear resumen</b>. Le pasa tu patrimonio, dólares, rulitos abiertos, tus cuentas/categorías y los números de ¿Lo compro? (libre del mes, topes y Pensándolo).
           </p>
           {snapPayload ? <QrShow payload={snapPayload} /> : <div className="py-10 text-center text-mute">Armando el código…</div>}
         </Card>

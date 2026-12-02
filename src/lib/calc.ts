@@ -294,30 +294,45 @@ export interface PurchaseOpts {
   holdAmount?: number
 }
 
+/** Lo que llevás este mes en una categoría de gasto. */
+export interface CatMonth {
+  categoryId: string
+  spent: number
+  count: number
+  limit?: number
+  frequent: boolean
+}
+
+/** Los números del mes que necesita el veredicto (la compu los calcula; el celular los recibe en el resumen). */
+export interface BuyNumbers {
+  /** YYYY-MM al que corresponden */
+  month: string
+  /** ARS en cuentas que no son reserva */
+  available: number
+  /** Gastos fijos en ARS que todavía no se cargaron este mes */
+  pendingFixed: number
+  /** Total de gastos fijos por mes (ARS) */
+  fixedOut: number
+  /** Total de ingresos fijos por mes (ARS) */
+  fixedIn: number
+  cats: CatMonth[]
+}
+
 export interface PurchaseCheck {
   amount: number
   installments: number
   /** Lo que pega este mes (monto / cuotas) */
   monthly: number
-  /** ARS en cuentas que no son reserva */
   available: number
-  /** Gastos fijos en ARS que todavía no se cargaron este mes */
   pendingFixed: number
   free: number
   freeAfter: number
   freeLight: Light
-  cat?: {
-    categoryId: string
-    /** Gastado este mes en la categoría */
-    spent: number
-    /** Cuántos gastos este mes en la categoría */
-    count: number
+  cat?: CatMonth & {
     after: number
-    limit?: number
     /** % del tope después de comprar */
     pct?: number
     light?: Light
-    frequent: boolean
   }
   light: Light
   /** Qué regla manda en el veredicto */
@@ -352,42 +367,59 @@ export function isFrequentCategory(d: Data, categoryId: string, today: string): 
   return n >= 4
 }
 
-/** Veredicto semáforo: libre del mes + presupuesto de la categoría. */
-export function purchaseCheck(d: Data, input: PurchaseInput, opts: PurchaseOpts): PurchaseCheck {
-  const { today, usdRate = 0 } = opts
-  const yellow = (opts.yellowPct ?? BUY_DEFAULTS.yellowPct) / 100
-  const holdAmount = opts.holdAmount ?? BUY_DEFAULTS.holdAmount
-  const ym = today.slice(0, 7)
-  const installments = Math.max(1, Math.floor(input.installments ?? 1))
-  const amount = input.amount
-  const monthly = amount / installments
-
+/** Números del mes para ¿Lo compro?, a partir de los datos completos. */
+export function buyNumbers(d: Data, today: string, usdRate = 0): BuyNumbers {
+  const month = today.slice(0, 7)
   const bal = balances(d)
   let available = 0
   for (const a of d.accounts) if (!a.archived && !a.isReserve && a.currency === 'ARS') available += bal[a.id] ?? 0
 
   const recs = arsRecurring(d)
-  const fixedOut = recs.filter((r) => r.type === 'expense')
-  const pendingFixed = fixedOut.filter((r) => !r.lastDone || r.lastDone < ym).reduce((s, r) => s + r.amount, 0)
-  const free = available - pendingFixed
+  const out = recs.filter((r) => r.type === 'expense')
+  const pendingFixed = out.filter((r) => !r.lastDone || r.lastDone < month).reduce((s, r) => s + r.amount, 0)
+  const fixedOut = out.reduce((s, r) => s + r.amount, 0)
+  const fixedIn = recs.filter((r) => r.type === 'income').reduce((s, r) => s + r.amount, 0)
+
+  const spent: Record<string, { s: number; n: number }> = {}
+  for (const t of d.txs) {
+    if (t.type === 'expense' && t.categoryId && t.date.startsWith(month)) {
+      const x = (spent[t.categoryId] ??= { s: 0, n: 0 })
+      x.s += toArs(d, t, usdRate)
+      x.n++
+    }
+  }
+  const cats: CatMonth[] = d.categories
+    .filter((c) => c.type === 'expense')
+    .map((c) => ({
+      categoryId: c.id,
+      spent: spent[c.id]?.s ?? 0,
+      count: spent[c.id]?.n ?? 0,
+      limit: d.budgets.find((b) => b.categoryId === c.id && b.monthly > 0)?.monthly,
+      frequent: isFrequentCategory(d, c.id, today),
+    }))
+  return { month, available, pendingFixed, fixedOut, fixedIn, cats }
+}
+
+/** Veredicto semáforo con los números del mes: libre del mes + presupuesto de la categoría. */
+export function judgePurchase(n: BuyNumbers, input: PurchaseInput, opts: { yellowPct?: number; holdAmount?: number } = {}): PurchaseCheck {
+  const yellow = (opts.yellowPct ?? BUY_DEFAULTS.yellowPct) / 100
+  const holdAmount = opts.holdAmount ?? BUY_DEFAULTS.holdAmount
+  const installments = Math.max(1, Math.floor(input.installments ?? 1))
+  const amount = input.amount
+  const monthly = amount / installments
+
+  const free = n.available - n.pendingFixed
   const freeAfter = free - monthly
   const freeLight: Light = freeAfter < 0 ? 'red' : monthly >= free * yellow ? 'yellow' : 'green'
 
   let cat: PurchaseCheck['cat']
   if (input.categoryId) {
-    let spent = 0
-    let count = 0
-    for (const t of d.txs) {
-      if (t.type === 'expense' && t.categoryId === input.categoryId && t.date.startsWith(ym)) {
-        spent += toArs(d, t, usdRate)
-        count++
-      }
-    }
-    const after = spent + monthly
-    const limit = d.budgets.find((b) => b.categoryId === input.categoryId && b.monthly > 0)?.monthly
+    const base = n.cats.find((c) => c.categoryId === input.categoryId) ?? { categoryId: input.categoryId, spent: 0, count: 0, frequent: false }
+    const after = base.spent + monthly
+    const limit = base.limit
     const pct = limit ? Math.round((after / limit) * 1000) / 10 : undefined
     const light: Light | undefined = limit ? (after > limit ? 'red' : after >= limit * yellow ? 'yellow' : 'green') : undefined
-    cat = { categoryId: input.categoryId, spent, count, after, limit, pct, light, frequent: isFrequentCategory(d, input.categoryId, today) }
+    cat = { ...base, after, pct, light }
   }
 
   const catLight = cat?.light ?? 'green'
@@ -396,17 +428,15 @@ export function purchaseCheck(d: Data, input: PurchaseInput, opts: PurchaseOpts)
 
   const schedule: PurchaseCheck['schedule'] = []
   if (installments > 1) {
-    const fixed = fixedOut.reduce((s, r) => s + r.amount, 0)
-    const income = recs.filter((r) => r.type === 'income').reduce((s, r) => s + r.amount, 0)
-    for (let i = 0; i < installments; i++) schedule.push({ month: addMonths(ym, i), fixed, income, installment: monthly })
+    for (let i = 0; i < installments; i++) schedule.push({ month: addMonths(n.month, i), fixed: n.fixedOut, income: n.fixedIn, installment: monthly })
   }
 
   return {
     amount,
     installments,
     monthly,
-    available,
-    pendingFixed,
+    available: n.available,
+    pendingFixed: n.pendingFixed,
     free,
     freeAfter,
     freeLight,
@@ -416,6 +446,11 @@ export function purchaseCheck(d: Data, input: PurchaseInput, opts: PurchaseOpts)
     hold: amount >= holdAmount,
     schedule,
   }
+}
+
+/** Veredicto a partir de los datos completos (compu). */
+export function purchaseCheck(d: Data, input: PurchaseInput, opts: PurchaseOpts): PurchaseCheck {
+  return judgePurchase(buyNumbers(d, opts.today, opts.usdRate), input, opts)
 }
 
 /** Una compra en "Pensándolo" se puede decidir recién pasadas las 24 h. */

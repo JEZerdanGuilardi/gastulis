@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { usdPosition } from './calc'
 import { seedData } from './seed'
-import { ChunkCollector, applyPhoneEntries, buildSnapshot, decodePayload, encodePayload, splitChunks, type PhoneEntry } from './sync'
+import { ChunkCollector, applyPhoneEntries, buildSnapshot, decodePayload, encodePayload, mergeThinkFromPc, phoneBuyNumbers, splitChunks, type PhoneEntry, type PhoneThink } from './sync'
+import { buyNumbers, judgePurchase } from './calc'
+const buyNumbersFromData = (d: Parameters<typeof buyNumbers>[0]) => buyNumbers(d, '2026-12-10', 1000)
 
 const base = () => {
   const d = seedData()
@@ -113,5 +115,112 @@ describe('buildSnapshot', () => {
     expect(s.ops).toEqual([{ i: 'op1', n: 'Rulito dic' }])
     expect(s.cats.some((c) => c.n === 'Sueldo' && c.t === 'income')).toBe(true)
     expect(typeof s.s.nwArs).toBe('number')
+  })
+})
+
+describe('¿Lo compro? en el celular', () => {
+  const TODAY = '2026-12-10'
+  const setup = () => {
+    const d = base()
+    acc(d, 'Efectivo').initialBalance = 100_000
+    acc(d, 'Fondo de emergencia').initialBalance = 500_000
+    const food = d.categories.find((c) => c.name === 'Comida')!
+    const rent = d.categories.find((c) => c.name === 'Alquiler')!
+    d.budgets = [{ categoryId: food.id, monthly: 30_000 }]
+    d.txs.push({ id: 'f1', date: '2026-12-02', type: 'expense', accountId: acc(d, 'Efectivo').id, amount: 10_000, categoryId: food.id, createdAt: 1 })
+    d.recurring = [{ id: 'r1', type: 'expense', accountId: acc(d, 'Efectivo').id, categoryId: rent.id, amount: 40_000, dayOfMonth: 20, note: '', active: true }]
+    return { d, food }
+  }
+  const pe = (e: Partial<PhoneEntry> & Pick<PhoneEntry, 'k' | 'a'>): PhoneEntry => ({ id: Math.random().toString(36), t: 1, d: TODAY, ...e })
+
+  it('el resumen trae los números del mes sin contar reservas', () => {
+    const { d, food } = setup()
+    const b = buildSnapshot(d, 1000, TODAY).b!
+    expect(b).toMatchObject({ m: '2026-12', av: 90_000, pf: 40_000, fo: 40_000, h: 20_000, y: 80 })
+    expect(b.c.find((c) => c.i === food.id)).toEqual({ i: food.id, s: 10_000, k: 1, l: 30_000, f: 1 })
+  })
+
+  it('el celular llega al mismo veredicto que la compu', () => {
+    const { d, food } = setup()
+    const snap = buildSnapshot(d, 1000, TODAY)
+    const n = phoneBuyNumbers(snap, [], TODAY)!
+    const input = { amount: 15_000, categoryId: food.id }
+    expect(judgePurchase(n, input)).toEqual(judgePurchase(buyNumbersFromData(d), input))
+    expect(n.stale).toBe(false)
+  })
+
+  it('descuenta lo anotado en el celular que todavía no pasó a la compu', () => {
+    const { d, food } = setup()
+    const snap = buildSnapshot(d, 1000, TODAY)
+    const efectivo = acc(d, 'Efectivo')
+    const fondo = acc(d, 'Fondo de emergencia')
+    const n = phoneBuyNumbers(
+      snap,
+      [
+        pe({ k: 'expense', a: 12_000, c: 'ARS', ac: efectivo.id, can: 'Comida' }),
+        pe({ k: 'expense', a: 5_000, c: 'ARS', ac: fondo.id }), // sale de la reserva
+        pe({ k: 'income', a: 3_000, c: 'ARS', ac: efectivo.id }),
+        pe({ k: 'fx_buy', a: 10, r: 1000, f: 100, ac: efectivo.id }),
+      ],
+      TODAY,
+    )!
+    expect(n.available).toBe(90_000 - 12_000 + 3_000 - 10_100)
+    const c = n.cats.find((x) => x.categoryId === food.id)!
+    expect(c.spent).toBe(22_000)
+    expect(c.count).toBe(2)
+    expect(judgePurchase(n, { amount: 5_000, categoryId: food.id }).light).toBe('yellow')
+  })
+
+  it('con un resumen del mes pasado arranca lo gastado de cero y cuenta todos los fijos', () => {
+    const { d, food } = setup()
+    d.recurring[0].lastDone = '2026-12'
+    const n = phoneBuyNumbers(buildSnapshot(d, 1000, TODAY), [], '2027-01-03')!
+    expect(n.stale).toBe(true)
+    expect(n.pendingFixed).toBe(40_000)
+    expect(n.cats.find((x) => x.categoryId === food.id)!.spent).toBe(0)
+  })
+
+  it('un resumen viejo sin ¿Lo compro? no rompe', () => {
+    const { b: _, ...old } = buildSnapshot(setup().d, 1000, TODAY)
+    expect(phoneBuyNumbers(old, [], TODAY)).toBeNull()
+  })
+
+  it('Pensándolo viaja del celular a la compu y no se duplica', () => {
+    const { d } = setup()
+    const th: PhoneThink[] = [
+      { id: 'p1', createdAt: 5, amount: 45_000, note: 'Ventilador', installments: 1, status: 'waiting', cn: 'Otros gastos', u: 1 },
+    ]
+    const r1 = applyPhoneEntries(d, [], th)
+    expect(r1.thought).toBe(1)
+    const item = r1.data.thinking[0]
+    expect(item).toMatchObject({ id: 'p1', amount: 45_000, status: 'waiting' })
+    expect(item.categoryId).toBe(d.categories.find((c) => c.name === 'Otros gastos')!.id)
+    expect('u' in item || 'cn' in item).toBe(false)
+    expect(applyPhoneEntries(r1.data, [], th).thought).toBe(0)
+
+    const e = pe({ k: 'expense', a: 45_000, c: 'ARS' })
+    const r2 = applyPhoneEntries(r1.data, [e], [{ ...th[0], status: 'bought', decidedAt: 9, txId: `ph_${e.id}` }])
+    expect(r2.data.thinking[0]).toMatchObject({ status: 'bought', txId: `ph_${e.id}` })
+    expect(r2.data.txs.some((t) => t.id === `ph_${e.id}`)).toBe(true)
+  })
+
+  it('al recibir el resumen toma lo que se mandó a pensar o se decidió en la compu', () => {
+    const now = 100 * 24 * 3_600_000
+    const mine: PhoneThink[] = [
+      { id: 'a', createdAt: 1, amount: 1, note: '', installments: 1, status: 'waiting' },
+      { id: 'viejo', createdAt: 1, amount: 1, note: '', installments: 1, status: 'skipped', decidedAt: 1 },
+    ]
+    const out = mergeThinkFromPc(
+      mine,
+      [
+        { id: 'a', createdAt: 1, amount: 1, note: '', installments: 1, status: 'skipped', decidedAt: now },
+        { id: 'b', createdAt: now, amount: 2, note: '', installments: 1, status: 'waiting' },
+      ],
+      now,
+    )
+    expect(out.map((t) => [t.id, t.status])).toEqual([
+      ['a', 'skipped'],
+      ['b', 'waiting'],
+    ])
   })
 })

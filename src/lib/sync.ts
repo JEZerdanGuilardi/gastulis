@@ -1,6 +1,7 @@
-import { balances, operationStats, usdPosition } from './calc'
+import { BUY_DEFAULTS, balances, buyNumbers, operationStats, usdPosition, type BuyNumbers, type CatMonth } from './calc'
+import { todayISO } from './format'
 import { uid } from './seed'
-import type { Account, Currency, Data, FxKind, Tx } from './types'
+import type { Account, Currency, Data, FxKind, ThinkItem, Tx } from './types'
 
 /* ================= Tipos ================= */
 
@@ -56,12 +57,39 @@ export interface Snapshot {
     rate: number
     ops: { n: string; p: number; o: number }[]
   }
+  /** Números para ¿Lo compro? (resúmenes viejos no lo traen) */
+  b?: SnapBuy
 }
+
+/** ¿Lo compro? en el resumen: los números del mes y la lista Pensándolo de la compu. */
+export interface SnapBuy {
+  /** mes YYYY-MM */
+  m: string
+  /** disponible ARS sin reservas */
+  av: number
+  /** fijos que faltan este mes */
+  pf: number
+  /** fijos (gastos / ingresos) por mes */
+  fo: number
+  fi: number
+  /** freno de 24 h y % del amarillo */
+  h: number
+  y: number
+  /** categorías con algo que decir: gastado, cantidad, tope, frecuente */
+  c: { i: string; s: number; k: number; l?: number; f?: 1 }[]
+  /** Pensándolo de la compu (esperando + decididos hace poco) */
+  th: ThinkItem[]
+}
+
+/** Compra pensada en el celular. `cn` = nombre de la categoría, `u` = cambió y falta pasarla a la compu. */
+export type PhoneThink = ThinkItem & { cn?: string; u?: 1 }
 
 export interface PhoneBatch {
   v: 1
   kind: 'entries'
   e: PhoneEntry[]
+  /** Compras pensadas en el celular */
+  th?: PhoneThink[]
 }
 
 export interface SnapshotMsg {
@@ -69,6 +97,8 @@ export interface SnapshotMsg {
   kind: 'snapshot'
   snap: Snapshot
 }
+
+const norm = (s?: string) => (s ?? '').trim().toLowerCase()
 
 /* ================= Codificar ================= */
 
@@ -142,7 +172,7 @@ export class ChunkCollector {
 
 /* ================= Compu → celular ================= */
 
-export function buildSnapshot(d: Data, rate: number): Snapshot {
+export function buildSnapshot(d: Data, rate: number, today = todayISO()): Snapshot {
   const bal = balances(d)
   const pos = usdPosition(d)
   const active = d.accounts.filter((a) => !a.archived)
@@ -182,12 +212,90 @@ export function buildSnapshot(d: Data, rate: number): Snapshot {
         return { n: o.name, p: Math.round(st.profit), o: Math.round(st.openUsd * 100) / 100 }
       }),
     },
+    b: snapBuy(d, rate, today),
   }
+}
+
+const MONTH_MS = 30 * 24 * 3_600_000
+
+function snapBuy(d: Data, rate: number, today: string): SnapBuy {
+  const n = buyNumbers(d, today, rate)
+  const archived = new Set(d.categories.filter((c) => c.archived).map((c) => c.id))
+  const now = Date.now()
+  return {
+    m: n.month,
+    av: Math.round(n.available),
+    pf: Math.round(n.pendingFixed),
+    fo: Math.round(n.fixedOut),
+    fi: Math.round(n.fixedIn),
+    h: d.settings.buyHoldAmount ?? BUY_DEFAULTS.holdAmount,
+    y: d.settings.buyYellowPct ?? BUY_DEFAULTS.yellowPct,
+    c: n.cats
+      .filter((c) => !archived.has(c.categoryId) && (c.spent > 0 || c.limit || c.frequent))
+      .map((c) => ({ i: c.categoryId, s: Math.round(c.spent), k: c.count, ...(c.limit ? { l: c.limit } : {}), ...(c.frequent ? { f: 1 as const } : {}) })),
+    th: d.thinking.filter((t) => t.status === 'waiting' || now - (t.decidedAt ?? 0) < MONTH_MS),
+  }
+}
+
+/* ================= ¿Lo compro? en el celular ================= */
+
+/**
+ * Los números del mes según el último resumen, corregidos con lo que anotaste en el
+ * celular y todavía no pasaste. Si el resumen es de otro mes, lo gastado arranca de cero
+ * y todos los fijos cuentan como pendientes. `null` si el resumen no trae ¿Lo compro?.
+ */
+export function phoneBuyNumbers(snap: Snapshot | undefined, pending: PhoneEntry[], today: string): (BuyNumbers & { stale: boolean }) | null {
+  const b = snap?.b
+  if (!snap || !b) return null
+  const month = today.slice(0, 7)
+  const stale = b.m !== month
+  const reserve = new Set(snap.accounts.filter((a) => a.r).map((a) => a.i))
+  const catByName = new Map(snap.cats.map((c) => [norm(c.n), c.i]))
+
+  const cats = new Map<string, CatMonth>()
+  for (const c of snap.cats.filter((x) => x.t === 'expense')) cats.set(c.i, { categoryId: c.i, spent: 0, count: 0, frequent: false })
+  for (const c of b.c) {
+    const x = cats.get(c.i) ?? { categoryId: c.i, spent: 0, count: 0, frequent: false }
+    cats.set(c.i, { ...x, spent: stale ? 0 : c.s, count: stale ? 0 : c.k, limit: c.l, frequent: !!c.f })
+  }
+
+  let available = b.av
+  for (const e of pending) {
+    const arsAcc = e.ac && reserve.has(e.ac) ? null : e.ac
+    if (e.k === 'expense' || e.k === 'income') {
+      const ars = (e.c ?? 'ARS') === 'ARS'
+      if (ars && arsAcc !== null) available += e.k === 'income' ? e.a : -e.a
+      if (e.k === 'expense' && e.d.startsWith(month)) {
+        const id = (e.ca && cats.has(e.ca) ? e.ca : undefined) ?? (e.can ? catByName.get(norm(e.can)) : undefined)
+        const c = id ? cats.get(id) : undefined
+        if (c) {
+          c.spent += ars ? e.a : e.a * (e.r ?? snap.s.rate)
+          c.count++
+        }
+      }
+    } else if (arsAcc !== null) {
+      const ars = e.a * (e.r ?? 0)
+      available += e.k === 'fx_buy' ? -(ars + (e.f ?? 0)) : ars - (e.f ?? 0)
+    }
+  }
+
+  return { month, available, pendingFixed: stale ? b.fo : b.pf, fixedOut: b.fo, fixedIn: b.fi, cats: [...cats.values()], stale }
+}
+
+/** Al recibir un resumen: suma lo que la compu manda a pensar y toma las decisiones que se tomaron allá. */
+export function mergeThinkFromPc(mine: PhoneThink[], pc: ThinkItem[], now = Date.now()): PhoneThink[] {
+  const out = mine.map((t) => ({ ...t }))
+  for (const p of pc) {
+    const i = out.findIndex((t) => t.id === p.id)
+    if (i < 0) out.push({ ...p })
+    else if (out[i].status === 'waiting' && p.status !== 'waiting') out[i] = { ...out[i], status: p.status, decidedAt: p.decidedAt, txId: p.txId, u: undefined }
+  }
+  // Lo decidido hace más de un mes y ya pasado a la compu no hace falta guardarlo
+  return out.filter((t) => t.status === 'waiting' || t.u || now - (t.decidedAt ?? 0) < MONTH_MS)
 }
 
 /* ================= Celular → compu ================= */
 
-const norm = (s?: string) => (s ?? '').trim().toLowerCase()
 
 function resolveAccount(accounts: Account[], id: string | undefined, name: string | undefined, currency: Currency): Account | undefined {
   const byId = id ? accounts.find((a) => a.id === id) : undefined
@@ -199,8 +307,10 @@ function resolveAccount(accounts: Account[], id: string | undefined, name: strin
   )
 }
 
-export function applyPhoneEntries(d: Data, entries: PhoneEntry[]): { data: Data; added: number; skipped: number } {
+export function applyPhoneEntries(d: Data, entries: PhoneEntry[], think: PhoneThink[] = []): { data: Data; added: number; skipped: number; thought: number } {
   const txs = [...d.txs]
+  const thinking = [...d.thinking]
+  let thought = 0
   const operations = [...d.operations]
   const existing = new Set(txs.map((t) => t.id))
   let added = 0
@@ -264,5 +374,17 @@ export function applyPhoneEntries(d: Data, entries: PhoneEntry[]): { data: Data;
       added++
     } else skipped++
   }
-  return { data: { ...d, txs, operations }, added, skipped }
+  for (const p of think) {
+    const { cn, u: _u, ...item } = p
+    const categoryId = item.categoryId || cn ? resolveCat(item.categoryId, cn, 'expense')?.id : undefined
+    const i = thinking.findIndex((t) => t.id === item.id)
+    if (i < 0) {
+      thinking.push({ ...item, categoryId })
+      thought++
+    } else if (thinking[i].status === 'waiting' && item.status !== 'waiting') {
+      thinking[i] = { ...thinking[i], status: item.status, decidedAt: item.decidedAt, txId: item.txId }
+      thought++
+    }
+  }
+  return { data: { ...d, txs, operations, thinking }, added, skipped, thought }
 }

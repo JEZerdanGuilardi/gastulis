@@ -1,17 +1,35 @@
 import { Check, HandCoins, Hourglass, ShieldCheck, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
+import { celebrateSkip, useNow } from '../components/buyHelpers'
 import type { SheetInit } from '../components/AddSheet'
 import { celebrate } from '../components/fx'
 import { CatIcon } from '../components/icons'
 import { Button, Card, Empty, Field, Input, PageHeader, Progress, SectionTitle, cx } from '../components/ui'
-import { BUY_DEFAULTS, HOLD_MS, isFrequentCategory, purchaseCheck, readyToDecide, type Light, type PurchaseCheck } from '../lib/calc'
+import { BUY_DEFAULTS, HOLD_MS, buyNumbers, judgePurchase, readyToDecide, type Light, type PurchaseCheck, type PurchaseInput } from '../lib/calc'
 import { useDerived } from '../lib/derive'
 import { fmtMoney, fmtMonth, fmtNumber, parseAmount, todayISO } from '../lib/format'
 import type { Rates } from '../lib/rates'
 import { useData } from '../lib/store'
-import type { Category, ThinkItem } from '../lib/types'
+import type { ThinkItem } from '../lib/types'
 
 const $ = (n: number) => fmtMoney(n, 'ARS', { decimals: false })
+
+/** Categoría tal como la muestra ¿Lo compro? (sirve para la compu y para el celular). */
+export interface BuyCat {
+  id: string
+  name: string
+  icon?: string
+  color?: string
+  frequent: boolean
+}
+
+/** Lo que se está por comprar. */
+export interface BuyWhat {
+  amount: number
+  categoryId?: string
+  note: string
+  installments: number
+}
 
 /* ---------- Preguntas anti-impulso ---------- */
 
@@ -65,27 +83,35 @@ function hoursLeft(item: ThinkItem, now: number) {
   return h > 0 ? `${h} h ${m} min` : `${m} min`
 }
 
-function useNow(everyMs = 30_000) {
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), everyMs)
-    return () => clearInterval(t)
-  }, [everyMs])
-  return now
-}
-
-/* ---------- Pantalla ---------- */
+/* ---------- Flujo: entrada → preguntas → veredicto o freno ---------- */
 
 type Step = 'form' | 'questions' | 'result' | 'held'
 
-export function Buy({ rates, openSheet }: { rates: Rates | null; openSheet: (i: SheetInit) => void }) {
-  const { data, actions } = useData()
-  const d = useDerived(data, rates)
-  const today = todayISO()
-  const now = useNow()
-  const holdAmount = data.settings.buyHoldAmount ?? BUY_DEFAULTS.holdAmount
-  const yellowPct = data.settings.buyYellowPct ?? BUY_DEFAULTS.yellowPct
-
+export function BuyFlow({
+  cats,
+  judge,
+  holdAmount,
+  deciding,
+  onDone,
+  onBuy,
+  onSkip,
+  onThink,
+  extra,
+}: {
+  cats: BuyCat[]
+  judge: (input: PurchaseInput) => PurchaseCheck
+  holdAmount: number
+  /** Compra de "Pensándolo" que se está decidiendo (ya pasaron las 24 h) */
+  deciding: ThinkItem | null
+  /** Se terminó (compró, no compró, la mandó a pensar o canceló) */
+  onDone: () => void
+  /** Abrir el alta del gasto; `saved` se llama cuando se guardó, con el id del gasto */
+  onBuy: (what: BuyWhat, deciding: ThinkItem | null, saved: (txId: string) => void) => void
+  onSkip: (what: BuyWhat, deciding: ThinkItem | null) => void
+  onThink: (what: BuyWhat) => void
+  /** Algo para mostrar arriba del veredicto (ej: aviso de resumen viejo) */
+  extra?: ReactNode
+}) {
   const [step, setStep] = useState<Step>('form')
   const [amount, setAmount] = useState('')
   const [categoryId, setCategoryId] = useState('')
@@ -93,24 +119,26 @@ export function Buy({ rates, openSheet }: { rates: Rates | null; openSheet: (i: 
   const [installments, setInstallments] = useState('1')
   const [answers, setAnswers] = useState<Record<string, number>>({})
   const [tried, setTried] = useState(false)
-  /** Compra de "Pensándolo" que se está decidiendo */
-  const [deciding, setDeciding] = useState<ThinkItem | null>(null)
 
-  const cats = data.categories.filter((c) => !c.archived && c.type === 'expense')
-  const catById = (id?: string) => data.categories.find((c) => c.id === id)
+  // Al decidir algo de Pensándolo se va directo al veredicto
+  const shown: Step = deciding ? 'result' : step
+
+  const catById = (id?: string) => cats.find((c) => c.id === id)
   const nAmount = parseAmount(amount)
   const nInst = Math.max(1, Math.floor(parseAmount(installments) ?? 1))
-  const frequent = !!categoryId && isFrequentCategory(data, categoryId, today)
+  const frequent = !!catById(categoryId)?.frequent
   const questions = frequent ? Q_FREQUENT : Q_ONE_OFF
 
-  const input = deciding
-    ? { amount: deciding.amount, categoryId: deciding.categoryId, installments: deciding.installments }
-    : { amount: nAmount ?? 0, categoryId: categoryId || undefined, installments: nInst }
+  const what: BuyWhat = deciding
+    ? { amount: deciding.amount, categoryId: deciding.categoryId, note: deciding.note, installments: deciding.installments }
+    : { amount: nAmount ?? 0, categoryId: categoryId || undefined, note: note.trim(), installments: nInst }
   const check = useMemo(
-    () => purchaseCheck(data, input, { today, usdRate: d.rate, yellowPct, holdAmount }),
+    () => judge({ amount: what.amount, categoryId: what.categoryId, installments: what.installments }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data, input.amount, input.categoryId, input.installments, today, d.rate, yellowPct, holdAmount],
+    [judge, what.amount, what.categoryId, what.installments],
   )
+  const catName = catById(what.categoryId)?.name ?? ''
+  const label = what.note || catName || 'Compra'
 
   const reset = () => {
     setStep('form')
@@ -120,7 +148,7 @@ export function Buy({ rates, openSheet }: { rates: Rates | null; openSheet: (i: 
     setInstallments('1')
     setAnswers({})
     setTried(false)
-    setDeciding(null)
+    onDone()
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
@@ -132,61 +160,30 @@ export function Buy({ rates, openSheet }: { rates: Rates | null; openSheet: (i: 
   }
 
   const allAnswered = questions.every((q) => q.id in answers)
-  const goVerdict = () => setStep(check.hold ? 'held' : 'result')
-
-  const label = (deciding?.note ?? note).trim() || catById(deciding?.categoryId ?? categoryId)?.name || 'Compra'
-  const what = { amount: input.amount, categoryId: input.categoryId, note: (deciding?.note ?? note).trim(), installments: input.installments }
-
-  const buy = () => {
-    const noteTx = [what.note, what.installments > 1 ? `(${what.installments} cuotas)` : ''].filter(Boolean).join(' ') || undefined
-    const item = deciding
-    openSheet({
-      type: 'expense',
-      preset: { type: 'expense', amount: what.amount, categoryId: what.categoryId, note: noteTx },
-      onSaved: (t) => {
-        if (item) actions.decideThink(item.id, 'bought', t.id)
-        else actions.addThink({ ...what, status: 'bought', decidedAt: Date.now(), txId: t.id })
-        reset()
-      },
-    })
-  }
-
-  const skip = () => {
-    if (deciding) actions.decideThink(deciding.id, 'skipped')
-    else actions.addThink({ ...what, status: 'skipped', decidedAt: Date.now() })
-    celebrate({ kind: 'win', title: `Te ahorraste ${$(what.amount)}`, subtitle: 'Lo pensaste y no lo compraste 💪' })
-    reset()
-  }
-
-  const sendToThink = () => {
-    actions.addThink({ ...what, status: 'waiting' })
-    celebrate({ kind: 'neutral', title: 'Mandado a Pensándolo', subtitle: 'En 24 h te dejo decidir' })
-    reset()
-  }
-
-  const decide = (item: ThinkItem) => {
-    setDeciding(item)
-    setStep('result')
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-
-  const waiting = data.thinking.filter((t) => t.status === 'waiting').sort((a, b) => a.createdAt - b.createdAt)
-  const decided = data.thinking.filter((t) => t.status !== 'waiting').sort((a, b) => (b.decidedAt ?? 0) - (a.decidedAt ?? 0))
-  const skipped = decided.filter((t) => t.status === 'skipped')
-  const saved = skipped.reduce((s, t) => s + t.amount, 0)
+  const nudges = <Nudges questions={questions} answers={answers} />
 
   return (
-    <div className="space-y-4">
-      <PageHeader title="¿Lo compro?" />
-
-      {step === 'form' && (
+    <>
+      {shown === 'form' && (
         <Card className="space-y-4">
           <Field label="¿Cuánto sale?" error={tried && (!nAmount || nAmount <= 0) ? 'Poné el monto' : null}>
             <Input autoFocus inputMode="decimal" placeholder="$ 0" value={amount} onChange={(e) => setAmount(e.target.value)} className="text-2xl font-bold" />
           </Field>
           <div>
             <span className="mb-1 block text-xs font-medium text-mute">¿De qué es?</span>
-            <CatPicker cats={cats} value={categoryId} onChange={setCategoryId} />
+            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 md:grid-cols-6">
+              {cats.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setCategoryId(categoryId === c.id ? '' : c.id)}
+                  className={cx('flex min-w-0 flex-col items-center gap-1 rounded-xl border p-2 text-[11px] transition', categoryId === c.id ? 'border-accent bg-accent/10 text-ink' : 'border-line text-mute hover:text-ink')}
+                >
+                  <CatIcon name={c.icon} color={c.color} size={16} />
+                  <span className="w-full truncate text-center">{c.name}</span>
+                </button>
+              ))}
+            </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
             <Field label="¿Qué es? (opcional)">
@@ -213,7 +210,7 @@ export function Buy({ rates, openSheet }: { rates: Rates | null; openSheet: (i: 
         </Card>
       )}
 
-      {step === 'questions' && (
+      {shown === 'questions' && (
         <Card className="space-y-4">
           <SectionTitle>Antes de ver los números</SectionTitle>
           {questions.map((q) => (
@@ -237,14 +234,14 @@ export function Buy({ rates, openSheet }: { rates: Rates | null; openSheet: (i: 
             <Button variant="ghost" onClick={() => setStep('form')}>
               Volver
             </Button>
-            <Button className="flex-1" disabled={!allAnswered} onClick={goVerdict}>
+            <Button className="flex-1" disabled={!allAnswered} onClick={() => setStep(check.hold ? 'held' : 'result')}>
               Ver el veredicto
             </Button>
           </div>
         </Card>
       )}
 
-      {step === 'held' && (
+      {shown === 'held' && (
         <Card className="space-y-3 border-amber-400/60">
           <div className="flex items-center gap-3">
             <Hourglass className="shrink-0 text-amber-300" size={28} />
@@ -255,16 +252,29 @@ export function Buy({ rates, openSheet }: { rates: Rates | null; openSheet: (i: 
               </div>
             </div>
           </div>
-          <Nudges questions={questions} answers={answers} />
+          {nudges}
           <div className="rounded-xl bg-bg p-3 text-sm">
             <b>{label}</b> · {$(check.amount)}
             {check.installments > 1 && ` en ${check.installments} cuotas`}
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
-            <Button className="flex-1" onClick={sendToThink}>
+            <Button
+              className="flex-1"
+              onClick={() => {
+                onThink(what)
+                reset()
+              }}
+            >
               <Hourglass size={18} /> Mandar a Pensándolo
             </Button>
-            <Button variant="soft" className="flex-1" onClick={skip}>
+            <Button
+              variant="soft"
+              className="flex-1"
+              onClick={() => {
+                onSkip(what, null)
+                reset()
+              }}
+            >
               <ShieldCheck size={18} /> Ya fue, no lo compro
             </Button>
           </div>
@@ -274,113 +284,31 @@ export function Buy({ rates, openSheet }: { rates: Rates | null; openSheet: (i: 
         </Card>
       )}
 
-      {step === 'result' && (
+      {shown === 'result' && (
         <Verdict
           check={check}
           title={label}
-          catName={catById(input.categoryId)?.name ?? ''}
-          frequent={!deciding && frequent}
-          nudges={deciding ? null : <Nudges questions={questions} answers={answers} />}
-          onBuy={buy}
-          onSkip={skip}
-          onThink={deciding || check.hold ? undefined : sendToThink}
+          catName={catName}
+          frequent={!!catById(what.categoryId)?.frequent}
+          extra={extra}
+          nudges={deciding ? null : nudges}
+          onBuy={() => onBuy(what, deciding, () => reset())}
+          onSkip={() => {
+            onSkip(what, deciding)
+            reset()
+          }}
+          onThink={
+            deciding || check.hold
+              ? undefined
+              : () => {
+                  onThink(what)
+                  reset()
+                }
+          }
           onCancel={reset}
         />
       )}
-
-      {/* PENSÁNDOLO */}
-      <Card>
-        <SectionTitle right={<span className="text-xs text-mute">{waiting.length} esperando</span>}>Pensándolo</SectionTitle>
-        {waiting.length === 0 ? (
-          <Empty>Nada en espera. Las compras de {$(holdAmount)} o más pasan por acá 24 h.</Empty>
-        ) : (
-          <div className="space-y-2">
-            {waiting.map((t) => {
-              const ready = readyToDecide(t, now)
-              const c = catById(t.categoryId)
-              const pct = Math.min(100, ((now - t.createdAt) / HOLD_MS) * 100)
-              return (
-                <div key={t.id} className={cx('rounded-xl bg-bg p-3', ready && 'ring-1 ring-amber-400/60')}>
-                  <div className="flex items-center gap-3">
-                    <CatIcon name={c?.icon} color={c?.color} />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate font-medium">{t.note || c?.name || 'Compra'}</div>
-                      <div className="text-xs text-mute">
-                        {$(t.amount)}
-                        {t.installments > 1 && ` · ${t.installments} cuotas`} · {ready ? 'ya pasaron 24 h' : `faltan ${hoursLeft(t, now)}`}
-                      </div>
-                    </div>
-                    {ready ? (
-                      <Button size="sm" onClick={() => decide(t)}>
-                        Decidir
-                      </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="soft"
-                        onClick={() => {
-                          actions.decideThink(t.id, 'skipped')
-                          celebrate({ kind: 'win', title: `Te ahorraste ${$(t.amount)}`, subtitle: 'Lo pensaste y no lo compraste 💪' })
-                        }}
-                      >
-                        Lo dejo pasar
-                      </Button>
-                    )}
-                  </div>
-                  {!ready && (
-                    <div className="mt-2">
-                      <Progress pct={pct} tone="warn" />
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </Card>
-
-      {decided.length > 0 && (
-        <Card>
-          <SectionTitle>Lo que decidiste</SectionTitle>
-          {skipped.length > 0 && (
-            <div className="mb-3 rounded-xl bg-emerald-500/10 p-3 text-sm text-emerald-300">
-              <b>{skipped.length}</b> {skipped.length === 1 ? 'cosa que no compraste' : 'cosas que no compraste'}: <b>{$(saved)}</b> que siguen en tu bolsillo.
-            </div>
-          )}
-          <div className="space-y-1">
-            {decided.slice(0, 15).map((t) => (
-              <div key={t.id} className="flex items-center gap-2 text-sm">
-                {t.status === 'skipped' ? <ShieldCheck size={16} className="shrink-0 text-pos" /> : <Check size={16} className="shrink-0 text-mute" />}
-                <span className="min-w-0 flex-1 truncate">{t.note || catById(t.categoryId)?.name || 'Compra'}</span>
-                <span className="text-mute">{t.status === 'skipped' ? 'no la compraste' : 'la compraste'}</span>
-                <span className="w-24 text-right font-medium">{$(t.amount)}</span>
-                <button onClick={() => actions.deleteThink(t.id)} className="p-1 text-mute hover:text-neg" aria-label="Borrar del historial">
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
-    </div>
-  )
-}
-
-function CatPicker({ cats, value, onChange }: { cats: Category[]; value: string; onChange: (id: string) => void }) {
-  return (
-    <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 md:grid-cols-6">
-      {cats.map((c) => (
-        <button
-          key={c.id}
-          type="button"
-          onClick={() => onChange(value === c.id ? '' : c.id)}
-          className={cx('flex min-w-0 flex-col items-center gap-1 rounded-xl border p-2 text-[11px] transition', value === c.id ? 'border-accent bg-accent/10 text-ink' : 'border-line text-mute hover:text-ink')}
-        >
-          <CatIcon name={c.icon} color={c.color} size={16} />
-          <span className="w-full truncate text-center">{c.name}</span>
-        </button>
-      ))}
-    </div>
+    </>
   )
 }
 
@@ -401,6 +329,7 @@ function Verdict({
   title,
   catName,
   frequent,
+  extra,
   nudges,
   onBuy,
   onSkip,
@@ -411,6 +340,7 @@ function Verdict({
   title: string
   catName: string
   frequent: boolean
+  extra?: ReactNode
   nudges: ReactNode
   onBuy: () => void
   onSkip: () => void
@@ -421,6 +351,7 @@ function Verdict({
   const cat = c.cat
   return (
     <Card className={cx('space-y-4 border-2', L.ring)}>
+      {extra}
       <div className={cx('rounded-xl p-4', L.bg)}>
         <div className="text-xs text-mute">
           {title} · {$(c.amount)}
@@ -442,7 +373,7 @@ function Verdict({
           {cat.limit ? (
             <Progress pct={cat.pct ?? 0} tone={cat.light === 'red' ? 'neg' : cat.light === 'yellow' ? 'warn' : 'pos'} />
           ) : (
-            <div className="text-xs text-mute">Poné un tope mensual para {catName} en Ajustes → Categorías y el semáforo te frena antes.</div>
+            <div className="text-xs text-mute">Poné un tope mensual para {catName} en Ajustes → Categorías (en la compu) y el semáforo te frena antes.</div>
           )}
         </div>
       )}
@@ -505,5 +436,170 @@ function Verdict({
         Cancelar
       </Button>
     </Card>
+  )
+}
+
+/* ---------- Listas: Pensándolo y lo que decidiste ---------- */
+
+export function ThinkLists({
+  items,
+  cats,
+  holdAmount,
+  onDecide,
+  onSkip,
+  onDelete,
+}: {
+  items: ThinkItem[]
+  cats: BuyCat[]
+  holdAmount: number
+  onDecide: (item: ThinkItem) => void
+  onSkip: (item: ThinkItem) => void
+  onDelete: (id: string) => void
+}) {
+  const now = useNow()
+  const catById = (id?: string) => cats.find((c) => c.id === id)
+  const waiting = items.filter((t) => t.status === 'waiting').sort((a, b) => a.createdAt - b.createdAt)
+  const decided = items.filter((t) => t.status !== 'waiting').sort((a, b) => (b.decidedAt ?? 0) - (a.decidedAt ?? 0))
+  const skipped = decided.filter((t) => t.status === 'skipped')
+  const saved = skipped.reduce((s, t) => s + t.amount, 0)
+
+  return (
+    <>
+      <Card>
+        <SectionTitle right={<span className="text-xs text-mute">{waiting.length} esperando</span>}>Pensándolo</SectionTitle>
+        {waiting.length === 0 ? (
+          <Empty>Nada en espera. Las compras de {$(holdAmount)} o más pasan por acá 24 h.</Empty>
+        ) : (
+          <div className="space-y-2">
+            {waiting.map((t) => {
+              const ready = readyToDecide(t, now)
+              const c = catById(t.categoryId)
+              const pct = Math.min(100, ((now - t.createdAt) / HOLD_MS) * 100)
+              return (
+                <div key={t.id} className={cx('rounded-xl bg-bg p-3', ready && 'ring-1 ring-amber-400/60')}>
+                  <div className="flex items-center gap-3">
+                    <CatIcon name={c?.icon} color={c?.color} />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium">{t.note || c?.name || 'Compra'}</div>
+                      <div className="text-xs text-mute">
+                        {$(t.amount)}
+                        {t.installments > 1 && ` · ${t.installments} cuotas`} · {ready ? 'ya pasaron 24 h' : `faltan ${hoursLeft(t, now)}`}
+                      </div>
+                    </div>
+                    {ready ? (
+                      <Button size="sm" onClick={() => onDecide(t)}>
+                        Decidir
+                      </Button>
+                    ) : (
+                      <Button size="sm" variant="soft" onClick={() => onSkip(t)}>
+                        Lo dejo pasar
+                      </Button>
+                    )}
+                  </div>
+                  {!ready && (
+                    <div className="mt-2">
+                      <Progress pct={pct} tone="warn" />
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </Card>
+
+      {decided.length > 0 && (
+        <Card>
+          <SectionTitle>Lo que decidiste</SectionTitle>
+          {skipped.length > 0 && (
+            <div className="mb-3 rounded-xl bg-emerald-500/10 p-3 text-sm text-emerald-300">
+              <b>{skipped.length}</b> {skipped.length === 1 ? 'cosa que no compraste' : 'cosas que no compraste'}: <b>{$(saved)}</b> que siguen en tu bolsillo.
+            </div>
+          )}
+          <div className="space-y-1">
+            {decided.slice(0, 15).map((t) => (
+              <div key={t.id} className="flex items-center gap-2 text-sm">
+                {t.status === 'skipped' ? <ShieldCheck size={16} className="shrink-0 text-pos" /> : <Check size={16} className="shrink-0 text-mute" />}
+                <span className="min-w-0 flex-1 truncate">{t.note || catById(t.categoryId)?.name || 'Compra'}</span>
+                <span className="hidden text-mute sm:inline">{t.status === 'skipped' ? 'no la compraste' : 'la compraste'}</span>
+                <span className="w-24 text-right font-medium">{$(t.amount)}</span>
+                <button onClick={() => onDelete(t.id)} className="p-1 text-mute hover:text-neg" aria-label="Borrar del historial">
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+    </>
+  )
+}
+
+/* ---------- Página de la compu ---------- */
+
+export function Buy({ rates, openSheet }: { rates: Rates | null; openSheet: (i: SheetInit) => void }) {
+  const { data, actions } = useData()
+  const d = useDerived(data, rates)
+  const today = todayISO()
+  const holdAmount = data.settings.buyHoldAmount ?? BUY_DEFAULTS.holdAmount
+  const yellowPct = data.settings.buyYellowPct ?? BUY_DEFAULTS.yellowPct
+  const [deciding, setDeciding] = useState<ThinkItem | null>(null)
+
+  const numbers = useMemo(() => buyNumbers(data, today, d.rate), [data, today, d.rate])
+  const judge = useMemo(() => (input: PurchaseInput) => judgePurchase(numbers, input, { yellowPct, holdAmount }), [numbers, yellowPct, holdAmount])
+  const cats: BuyCat[] = useMemo(
+    () =>
+      data.categories
+        .filter((c) => c.type === 'expense' && (!c.archived || data.thinking.some((t) => t.categoryId === c.id)))
+        .map((c) => ({ id: c.id, name: c.name, icon: c.icon, color: c.color, frequent: !!numbers.cats.find((x) => x.categoryId === c.id)?.frequent })),
+    [data.categories, data.thinking, numbers],
+  )
+
+  return (
+    <div className="space-y-4">
+      <PageHeader title="¿Lo compro?" />
+      <BuyFlow
+        cats={cats.filter((c) => !data.categories.find((x) => x.id === c.id)?.archived)}
+        judge={judge}
+        holdAmount={holdAmount}
+        deciding={deciding}
+        onDone={() => setDeciding(null)}
+        onBuy={(what, item, saved) => {
+          const note = [what.note, what.installments > 1 ? `(${what.installments} cuotas)` : ''].filter(Boolean).join(' ') || undefined
+          openSheet({
+            type: 'expense',
+            preset: { type: 'expense', amount: what.amount, categoryId: what.categoryId, note },
+            onSaved: (t) => {
+              if (item) actions.decideThink(item.id, 'bought', t.id)
+              else actions.addThink({ ...what, status: 'bought', decidedAt: Date.now(), txId: t.id })
+              saved(t.id)
+            },
+          })
+        }}
+        onSkip={(what, item) => {
+          if (item) actions.decideThink(item.id, 'skipped')
+          else actions.addThink({ ...what, status: 'skipped', decidedAt: Date.now() })
+          celebrateSkip(what.amount)
+        }}
+        onThink={(what) => {
+          actions.addThink({ ...what, status: 'waiting' })
+          celebrate({ kind: 'neutral', title: 'Mandado a Pensándolo', subtitle: 'En 24 h te dejo decidir' })
+        }}
+      />
+      <ThinkLists
+        items={data.thinking}
+        cats={cats}
+        holdAmount={holdAmount}
+        onDecide={(t) => {
+          setDeciding(t)
+          window.scrollTo({ top: 0, behavior: 'smooth' })
+        }}
+        onSkip={(t) => {
+          actions.decideThink(t.id, 'skipped')
+          celebrateSkip(t.amount)
+        }}
+        onDelete={actions.deleteThink}
+      />
+    </div>
   )
 }
