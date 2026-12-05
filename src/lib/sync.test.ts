@@ -224,3 +224,32 @@ describe('¿Lo compro? en el celular', () => {
     ])
   })
 })
+
+describe('transferencias desde el celular', () => {
+  it('pasa plata entre dos cuentas y la compu la toma como transferencia', () => {
+    const d = base()
+    const ars = d.accounts.filter((a) => a.currency === 'ARS' && !a.isReserve)
+    const [from, to] = ars
+    const r = applyPhoneEntries(d, [{ id: 'tr', t: 1, d: '2026-12-03', k: 'transfer', a: 20000, ac: from.id, acn: from.name, ta: to.id, tan: to.name, n: 'Retiro cajero' }])
+    const tx = r.data.txs[0]
+    expect(r.added).toBe(1)
+    expect(tx.type).toBe('transfer')
+    expect(tx.accountId).toBe(from.id)
+    expect(tx.toAccountId).toBe(to.id)
+    expect(tx.amount).toBe(20000)
+    expect(tx.categoryId).toBeUndefined()
+  })
+  it('si no encuentra la cuenta destino no inventa una', () => {
+    const d = base()
+    const from = d.accounts.find((a) => a.currency === 'ARS')!
+    const r = applyPhoneEntries(d, [{ id: 'tr', t: 1, d: '2026-12-03', k: 'transfer', a: 100, ac: from.id, tan: 'No existe' }])
+    expect(r.added).toBe(0)
+    expect(r.skipped).toBe(1)
+  })
+  it('el resumen manda el saldo de cada cuenta', () => {
+    const d = base()
+    const s = buildSnapshot(d, 1000)
+    const a = d.accounts.find((x) => !x.archived)!
+    expect(s.accounts.find((x) => x.i === a.id)?.b).toBe(a.initialBalance)
+  })
+})

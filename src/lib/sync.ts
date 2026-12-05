@@ -5,7 +5,7 @@ import type { Account, Currency, Data, FxKind, ThinkItem, Tx } from './types'
 
 /* ================= Tipos ================= */
 
-export type PhoneKind = 'expense' | 'income' | 'fx_buy' | 'fx_sell'
+export type PhoneKind = 'expense' | 'income' | 'fx_buy' | 'fx_sell' | 'transfer'
 
 /** Movimiento anotado en el celular (claves cortas para que entre en el QR). */
 export interface PhoneEntry {
@@ -33,6 +33,9 @@ export interface PhoneEntry {
   /** cuenta en dólares (compra/venta) */
   ua?: string
   uan?: string
+  /** cuenta destino (transferencia; `ac` es el origen) */
+  ta?: string
+  tan?: string
   ca?: string
   can?: string
   op?: string
@@ -43,7 +46,7 @@ export interface PhoneEntry {
 export interface Snapshot {
   v: 1
   at: number
-  accounts: { i: string; n: string; c: Currency; r?: 1 }[]
+  accounts: { i: string; n: string; c: Currency; r?: 1; b?: number }[]
   cats: { i: string; n: string; t: 'income' | 'expense' }[]
   ops: { i: string; n: string }[]
   s: {
@@ -195,7 +198,7 @@ export function buildSnapshot(d: Data, rate: number, today = todayISO()): Snapsh
   return {
     v: 1,
     at: Date.now(),
-    accounts: active.map((a) => ({ i: a.id, n: a.name, c: a.currency, ...(a.isReserve ? { r: 1 as const } : {}) })),
+    accounts: active.map((a) => ({ i: a.id, n: a.name, c: a.currency, ...(a.isReserve ? { r: 1 as const } : {}), b: Math.round((bal[a.id] ?? 0) * 100) / 100 })),
     cats: d.categories.filter((c) => !c.archived).map((c) => ({ i: c.id, n: c.name, t: c.type })),
     ops: openOps.map((o) => ({ i: o.id, n: o.name })),
     s: {
@@ -262,7 +265,14 @@ export function phoneBuyNumbers(snap: Snapshot | undefined, pending: PhoneEntry[
   let available = b.av
   for (const e of pending) {
     const arsAcc = e.ac && reserve.has(e.ac) ? null : e.ac
-    if (e.k === 'expense' || e.k === 'income') {
+    if (e.k === 'transfer') {
+      if ((e.c ?? 'ARS') === 'ARS') {
+        const fromRes = !!e.ac && reserve.has(e.ac)
+        const toRes = !!e.ta && reserve.has(e.ta)
+        if (fromRes && !toRes) available += e.a
+        else if (!fromRes && toRes) available -= e.a
+      }
+    } else if (e.k === 'expense' || e.k === 'income') {
       const ars = (e.c ?? 'ARS') === 'ARS'
       if (ars && arsAcc !== null) available += e.k === 'income' ? e.a : -e.a
       if (e.k === 'expense' && e.d.startsWith(month)) {
@@ -296,6 +306,11 @@ export function mergeThinkFromPc(mine: PhoneThink[], pc: ThinkItem[], now = Date
 
 /* ================= Celular → compu ================= */
 
+
+/** Sólo la cuenta pedida (por id o por nombre), sin elegir una por defecto. */
+function findAccount(accounts: Account[], id: string | undefined, name: string | undefined): Account | undefined {
+  return (id ? accounts.find((a) => a.id === id) : undefined) ?? (name ? accounts.find((a) => norm(a.name) === norm(name) && !a.archived) : undefined)
+}
 
 function resolveAccount(accounts: Account[], id: string | undefined, name: string | undefined, currency: Currency): Account | undefined {
   const byId = id ? accounts.find((a) => a.id === id) : undefined
@@ -343,7 +358,13 @@ export function applyPhoneEntries(d: Data, entries: PhoneEntry[], think: PhoneTh
     }
     let tx: Tx | null = null
     const common = { id: txId, createdAt: e.t, date: e.d, note: e.n || undefined, place: e.p || undefined }
-    if (e.k === 'expense' || e.k === 'income') {
+    if (e.k === 'transfer') {
+      const from = findAccount(d.accounts, e.ac, e.acn)
+      const to = findAccount(d.accounts, e.ta, e.tan)
+      if (from && to && from.id !== to.id && from.currency === to.currency) {
+        tx = { ...common, type: 'transfer', accountId: from.id, toAccountId: to.id, amount: e.a }
+      }
+    } else if (e.k === 'expense' || e.k === 'income') {
       const a = resolveAccount(d.accounts, e.ac, e.acn, e.c ?? 'ARS')
       if (a) {
         tx = {

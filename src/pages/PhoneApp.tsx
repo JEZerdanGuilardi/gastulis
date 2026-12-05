@@ -1,4 +1,4 @@
-import { ArrowDownCircle, ArrowDownLeft, ArrowLeft, ArrowUpCircle, ArrowUpRight, Check, HandCoins, Hourglass, Laptop, QrCode, RefreshCw, ScanLine, Trash2 } from 'lucide-react'
+import { ArrowDownCircle, ArrowDownLeft, ArrowLeft, ArrowLeftRight, ArrowUpCircle, ArrowUpRight, Check, HandCoins, Hourglass, Laptop, QrCode, RefreshCw, ScanLine, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { CountUp, Glow, celebrate } from '../components/fx'
 import { CatIcon } from '../components/icons'
@@ -15,7 +15,7 @@ import { celebrateSkip, useNow } from '../components/buyHelpers'
 import { BuyFlow, ThinkLists, type BuyCat, type BuyWhat } from './Buy'
 import { FX_LABEL, type Currency, type FxKind } from '../lib/types'
 
-const KIND_LABEL: Record<PhoneKind, string> = { expense: 'Gasto', income: 'Ingreso', fx_buy: 'Compré US$', fx_sell: 'Vendí US$' }
+const KIND_LABEL: Record<PhoneKind, string> = { expense: 'Gasto', income: 'Ingreso', fx_buy: 'Compré US$', fx_sell: 'Vendí US$', transfer: 'Pasar plata' }
 const DEFAULT_CATS = seedData().categories.map((c) => ({ i: c.id, n: c.name, t: c.type, icon: c.icon, color: c.color }))
 const ICON_BY_NAME = Object.fromEntries(DEFAULT_CATS.map((c) => [c.n, { icon: c.icon, color: c.color }]))
 const str = (n?: number) => (n === undefined ? '' : String(n).replace('.', ','))
@@ -63,11 +63,13 @@ function PhoneForm({
   const [cat, setCat] = useState('')
   const [acc, setAcc] = useState('')
   const [usdAcc, setUsdAcc] = useState('')
+  const [toAcc, setToAcc] = useState('')
   const [op, setOp] = useState('')
   const [newOp, setNewOp] = useState('')
   const [err, setErr] = useState<string | null>(null)
 
   const isFx = kind === 'fx_buy' || kind === 'fx_sell'
+  const isTr = kind === 'transfer'
   const rateFor = (k: FxKind) => {
     const q = rates?.[k]
     return q ? str(kind === 'fx_sell' ? q.compra : q.venta) : ''
@@ -84,6 +86,15 @@ function PhoneForm({
     setCat('')
     setAcc('')
     setUsdAcc('')
+    setToAcc('')
+    if (kind === 'transfer') {
+      // Lo más común: sacar plata de la billetera virtual a efectivo
+      const ars = (snap?.accounts ?? []).filter((a) => a.c === 'ARS' && !a.r)
+      const cash = ars.find((a) => /efectivo/i.test(a.n))
+      const from = ars.filter((a) => a.i !== cash?.i).sort((a, b) => (b.b ?? 0) - (a.b ?? 0))[0]
+      setAcc(from?.i ?? '')
+      setToAcc(cash?.i ?? '')
+    }
     setOp('')
     setNewOp('')
     setErr(null)
@@ -106,6 +117,16 @@ function PhoneForm({
 
   const save = () => {
     if (!nA || nA <= 0) return setErr(isFx ? 'Poné cuántos dólares' : 'Poné el monto')
+    if (isTr) {
+      const from = accounts.find((a) => a.i === acc)
+      const to = accounts.find((a) => a.i === toAcc)
+      if (!from || !to) return setErr('Elegí de qué cuenta sale y a cuál entra')
+      if (from.i === to.i) return setErr('Tienen que ser dos cuentas distintas')
+      if (from.c !== to.c) return setErr('Las dos cuentas tienen que ser de la misma moneda (para dólares usá Compré/Vendí US$)')
+      onSave({ id: uid(), t: Date.now(), d: date, k: 'transfer', a: nA, c: from.c, ac: from.i, acn: from.n, ta: to.i, tan: to.n, p: place.trim() || undefined, n: note.trim() || undefined })
+      onClose()
+      return
+    }
     if (isFx && (!nR || nR <= 0)) return setErr('Poné el precio')
     const accObj = accounts.find((a) => a.i === acc)
     const usdObj = accounts.find((a) => a.i === usdAcc)
@@ -141,7 +162,55 @@ function PhoneForm({
           save()
         }}
       >
-        {isFx ? (
+        {isTr ? (
+          <>
+            {accounts.length === 0 ? (
+              <div className="rounded-xl bg-amber-400/10 p-2.5 text-sm text-amber-200">Primero escaneá el resumen de la compu para tener tus cuentas.</div>
+            ) : (
+              <>
+                <Input autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Monto" className="text-xl font-semibold" />
+                <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-1.5">
+                  <Field label="Sale de">
+                    <Select value={acc} onChange={(e) => setAcc(e.target.value)}>
+                      <option value="">Elegí…</option>
+                      {accounts.map((a) => (
+                        <option key={a.i} value={a.i}>
+                          {a.n}
+                          {a.b !== undefined ? ` (${fmtMoney(a.b, a.c, { decimals: false })})` : ''}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAcc(toAcc)
+                      setToAcc(acc)
+                    }}
+                    className="mb-1 rounded-lg p-2 text-mute hover:text-ink"
+                    aria-label="Invertir"
+                  >
+                    <ArrowLeftRight size={18} />
+                  </button>
+                  <Field label="Entra a">
+                    <Select value={toAcc} onChange={(e) => setToAcc(e.target.value)}>
+                      <option value="">Elegí…</option>
+                      {accounts
+                        .filter((a) => a.i !== acc && (!acc || a.c === accounts.find((x) => x.i === acc)?.c))
+                        .map((a) => (
+                          <option key={a.i} value={a.i}>
+                            {a.n}
+                            {a.b !== undefined ? ` (${fmtMoney(a.b, a.c, { decimals: false })})` : ''}
+                          </option>
+                        ))}
+                    </Select>
+                  </Field>
+                </div>
+                <div className="text-xs text-mute">Ej: sacaste del cajero, te cambiaron plata o pasaste a una reserva. No cuenta como gasto ni ingreso.</div>
+              </>
+            )}
+          </>
+        ) : isFx ? (
           <>
             <div className="grid grid-cols-2 gap-2">
               <Field label="Cantidad (US$)">
@@ -227,7 +296,7 @@ function PhoneForm({
           </>
         )}
 
-        {accounts.length > 0 && (
+        {accounts.length > 0 && !isTr && (
           <div className={cx('grid gap-2', isFx && 'grid-cols-2')}>
             <Field label={isFx ? (kind === 'fx_buy' ? 'Pagás desde' : 'Cobrás en') : 'Cuenta'}>
               <Select value={acc} onChange={(e) => setAcc(e.target.value)}>
@@ -259,7 +328,7 @@ function PhoneForm({
         )}
 
         <div className="grid grid-cols-2 gap-2">
-          <Input value={place} onChange={(e) => setPlace(e.target.value)} placeholder={isFx ? '¿Dónde? (cueva…)' : '¿Dónde?'} />
+          <Input value={place} onChange={(e) => setPlace(e.target.value)} placeholder={isFx ? '¿Dónde? (cueva…)' : isTr ? '¿Dónde? (cajero…)' : '¿Dónde?'} />
           <Input type="date" value={date} onChange={(e) => setDate(e.target.value || todayISO())} />
         </div>
         <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Nota (opcional)" />
@@ -270,6 +339,29 @@ function PhoneForm({
       </form>
     </Modal>
   )
+}
+
+/** Saldo de cada cuenta: lo que mandó la compu más lo anotado acá y todavía no pasado. */
+function accountBalances(snap: Snapshot | undefined, pending: PhoneEntry[]) {
+  const accs = (snap?.accounts ?? []).filter((a) => a.b !== undefined)
+  const bal = new Map(accs.map((a) => [a.i, a.b ?? 0]))
+  const def = (c: Currency) => accs.find((a) => a.c === c && !a.r)?.i
+  const add = (id: string | undefined, v: number) => {
+    if (id && bal.has(id)) bal.set(id, (bal.get(id) ?? 0) + v)
+  }
+  for (const e of pending) {
+    if (e.k === 'transfer') {
+      add(e.ac, -e.a)
+      add(e.ta, e.a)
+    } else if (e.k === 'expense' || e.k === 'income') {
+      add(e.ac ?? def(e.c ?? 'ARS'), e.k === 'income' ? e.a : -e.a)
+    } else {
+      const ars = e.a * (e.r ?? 0)
+      add(e.ac ?? def('ARS'), e.k === 'fx_buy' ? -(ars + (e.f ?? 0)) : ars - (e.f ?? 0))
+      add(e.ua ?? def('USD'), e.k === 'fx_buy' ? e.a : -e.a)
+    }
+  }
+  return accs.map((a) => ({ ...a, b: bal.get(a.i) ?? 0 })).filter((a) => Math.abs(a.b) > 0.004)
 }
 
 /* ---------- Pantalla del celular ---------- */
@@ -299,6 +391,7 @@ export function PhoneApp({ onFullMode }: { onFullMode: () => void }) {
     phone.add(e)
     if (e.k === 'income') celebrate({ kind: 'income', title: `+${fmtMoney(e.a, e.c ?? 'ARS', { decimals: false })} anotado` })
     else if (e.k === 'fx_buy') celebrate({ kind: 'income', title: `+${fmtMoney(e.a, 'USD')} a ${fmtNumber(e.r ?? 0, 0)}` })
+    else if (e.k === 'transfer') celebrate({ kind: 'neutral', title: `${fmtMoney(e.a, e.c ?? 'ARS', { decimals: false })}: ${e.acn} → ${e.tan}` })
     else if (e.k === 'fx_sell') celebrate({ kind: 'win', title: `Vendiste ${fmtMoney(e.a, 'USD')} a ${fmtNumber(e.r ?? 0, 0)}`, subtitle: 'La ganancia la calcula la compu al pasarlo' })
     else celebrate({ kind: 'expense', title: `Gasto anotado: ${fmtMoney(e.a, e.c ?? 'ARS', { decimals: false })}` })
   }
@@ -312,6 +405,7 @@ export function PhoneApp({ onFullMode }: { onFullMode: () => void }) {
   }
 
   const s = snap?.s
+  const accBal = useMemo(() => accountBalances(snap, pending), [snap, pending])
   const unreal = s && s.rate ? s.usd * ((rates?.mep?.compra ?? s.rate) - s.avg) : 0
 
   return (
@@ -378,6 +472,18 @@ export function PhoneApp({ onFullMode }: { onFullMode: () => void }) {
             </Card>
           )}
 
+          {/* Cuentas */}
+          {accBal.length > 0 && (
+            <div className="scroll-thin -mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1">
+              {accBal.map((a) => (
+                <div key={a.i} className={cx('min-w-[96px] shrink-0 rounded-xl border bg-panel px-2.5 py-1.5', a.r ? 'border-amber-500/30' : 'border-line')}>
+                  <div className="truncate text-[10px] font-semibold text-mute">{a.n}</div>
+                  <div className={cx('text-sm font-bold', a.b < 0 && 'text-neg', a.c === 'USD' && a.b >= 0 && 'text-usd')}>{fmtMoney(a.b, a.c, { decimals: false })}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Cotizaciones */}
           <div className="mb-3 grid grid-cols-3 gap-2">
             {(['blue', 'mep', 'oficial'] as FxKind[]).map((k) => (
@@ -426,9 +532,10 @@ export function PhoneApp({ onFullMode }: { onFullMode: () => void }) {
                 ['income', ArrowDownLeft, 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'],
                 ['fx_buy', ArrowDownCircle, 'bg-sky-500/15 text-sky-300 border-sky-500/30'],
                 ['fx_sell', ArrowUpCircle, 'bg-amber-500/15 text-amber-300 border-amber-500/30'],
+                ['transfer', ArrowLeftRight, 'bg-violet-500/15 text-violet-300 border-violet-500/30'],
               ] as const
             ).map(([k, Icon, cls]) => (
-              <button key={k} onClick={() => setForm(k)} className={cx('flex flex-col items-center gap-1 rounded-2xl border py-4 font-semibold transition active:scale-95', cls)}>
+              <button key={k} onClick={() => setForm(k)} className={cx('flex items-center rounded-2xl border font-semibold transition active:scale-95', k === 'transfer' ? 'col-span-2 justify-center gap-2 py-3' : 'flex-col gap-1 py-4', cls)}>
                 <Icon size={26} />
                 {KIND_LABEL[k]}
               </button>
@@ -465,6 +572,7 @@ export function PhoneApp({ onFullMode }: { onFullMode: () => void }) {
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-medium">
                         {KIND_LABEL[e.k]} {e.k === 'fx_buy' || e.k === 'fx_sell' ? `${fmtMoney(e.a, 'USD', { decimals: false })} a ${fmtNumber(e.r ?? 0, 0)}` : fmtMoney(e.a, e.c ?? 'ARS', { decimals: false })}
+                        {e.k === 'transfer' && <span className="font-normal text-mute"> · {e.acn} → {e.tan}</span>}
                       </div>
                       <div className="truncate text-xs text-mute">{[fmtDate(e.d), e.can, e.opn && `🔁 ${e.opn}`, e.p, e.n].filter(Boolean).join(' · ')}</div>
                     </div>
