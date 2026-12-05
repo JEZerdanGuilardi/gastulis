@@ -457,3 +457,34 @@ export function purchaseCheck(d: Data, input: PurchaseInput, opts: PurchaseOpts)
 export function readyToDecide(item: ThinkItem, now: number): boolean {
   return item.status === 'waiting' && now - item.createdAt >= HOLD_MS
 }
+
+export interface LedgerRow {
+  tx: Tx
+  /** Cuánto cambió el saldo de esta cuenta con el movimiento */
+  delta: number
+  /** Saldo de la cuenta justo después del movimiento */
+  after: number
+}
+
+/** Movimientos de una sola cuenta con su efecto y el saldo que fue quedando (más nuevo primero). */
+export function accountLedger(d: Data, accountId: string, month?: string) {
+  const acc = d.accounts.find((a) => a.id === accountId)
+  let bal = acc?.initialBalance ?? 0
+  let monthIn = 0
+  let monthOut = 0
+  const rows: LedgerRow[] = []
+  for (const t of sortTxs(d.txs)) {
+    if (t.accountId !== accountId && t.toAccountId !== accountId) continue
+    const b: Record<string, number> = { [accountId]: 0 }
+    applyTx(b, t)
+    const delta = b[accountId]
+    if (Math.abs(delta) < EPS) continue
+    bal += delta
+    rows.push({ tx: t, delta, after: bal })
+    if (month && t.date.startsWith(month)) {
+      if (delta > 0) monthIn += delta
+      else monthOut -= delta
+    }
+  }
+  return { initial: acc?.initialBalance ?? 0, balance: bal, monthIn, monthOut, rows: rows.reverse() }
+}

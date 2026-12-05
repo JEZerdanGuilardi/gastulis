@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { balances, budgetStatus, byCategory, dueRecurring, isFrequentCategory, monthTotals, netWorthSeries, operationStats, purchaseCheck, readyToDecide, usdPosition } from './calc'
+import { accountLedger, balances, budgetStatus, byCategory, dueRecurring, isFrequentCategory, monthTotals, netWorthSeries, operationStats, purchaseCheck, readyToDecide, usdPosition } from './calc'
 import type { Account, Data, Recurring, ThinkItem, Tx } from './types'
 
 const acc = (id: string, currency: 'ARS' | 'USD', extra: Partial<Account> = {}): Account => ({
@@ -341,5 +341,26 @@ describe('readyToDecide', () => {
     expect(readyToDecide(item(0), 23 * H)).toBe(false)
     expect(readyToDecide(item(0), 24 * H)).toBe(true)
     expect(readyToDecide(item(0, 'skipped'), 48 * H)).toBe(false)
+  })
+})
+
+describe('accountLedger', () => {
+  it('muestra solo los movimientos de la cuenta con el saldo que fue quedando', () => {
+    const accounts = [acc('cash', 'ARS', { initialBalance: 4500 }), acc('uala', 'ARS', { initialBalance: 100000 })]
+    const d = base(
+      [
+        tx({ date: '2026-12-03', type: 'transfer', accountId: 'uala', toAccountId: 'cash', amount: 20000 }),
+        tx({ date: '2026-12-03', type: 'expense', accountId: 'cash', amount: 2200, categoryId: 'food' }),
+        tx({ date: '2026-12-04', type: 'expense', accountId: 'uala', amount: 5000, categoryId: 'food' }),
+        tx({ date: '2026-11-20', type: 'income', accountId: 'cash', amount: 1000, categoryId: 'sal' }),
+      ],
+      accounts,
+    )
+    const l = accountLedger(d, 'cash', '2026-12')
+    expect(l.rows.map((r) => r.delta)).toEqual([-2200, 20000, 1000])
+    expect(l.rows.map((r) => r.after)).toEqual([23300, 25500, 5500])
+    expect(l.balance).toBe(balances(d).cash)
+    expect(l.monthIn).toBe(20000)
+    expect(l.monthOut).toBe(2200)
   })
 })

@@ -2,6 +2,7 @@ import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Check, DollarSign, HandCoin
 import { useMemo } from 'react'
 import { TrendChart } from '../components/charts'
 import { CountUp, FloatingCoins, Glow, Particles, levelFor } from '../components/fx'
+import { AccountsPanel } from '../components/AccountsPanel'
 import { TxList } from '../components/TxList'
 import { Button, Card, Empty, Progress, SectionTitle, cx } from '../components/ui'
 import type { SheetInit } from '../components/AddSheet'
@@ -169,6 +170,9 @@ export function Home({ rates, ratesUpdated, openSheet, go }: { rates: Rates | nu
           )}
         </Card>
       </div>
+
+      {/* CUENTAS */}
+      {hasData && <AccountsPanel bal={d.bal} month={month} onEdit={(t) => openSheet({ tx: t })} sales={d.pos.sales} />}
 
       {/* ¿LO COMPRO? */}
       <Card onClick={() => go('buy')} className={cx('flex items-center gap-3', readyBuys.length > 0 && 'border-amber-400/60')}>
